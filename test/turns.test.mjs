@@ -8,8 +8,9 @@ globalThis.localStorage = {
   setItem: (k, v) => { mem.set(k, String(v)); },
   removeItem: k => { mem.delete(k); }
 };
-const { Turns, OUTCOMES } = await import('../js/turns.js');
+const { Turns, OUTCOMES, dayReport } = await import('../js/turns.js');
 const { today } = await import('../js/store.js');
+const { climbOf, returning } = await import('../js/rules.js');
 
 const fresh = ns => { Turns.ns = ns; Turns.clear(); };
 const turn = (out, more = {}) => ({ at: Date.now(), out, result: 0, ready: 9000, score: 0, again: false, repeat: false, ...more });
@@ -148,3 +149,91 @@ test('a staff screen in another window sees turns after a fresh read; damaged st
   assert.deepEqual(Turns.all(true), []);
 });
 
+// ----- day report -----
+// Six turns spread over two clock hours of today, the same day for every test below.
+function reportedDay(ns) {
+  fresh(ns);
+  const at = (hour, minute) => { const d = new Date(); d.setHours(hour, minute, 0, 0); return d.getTime(); };
+  Turns.add(turn('saved', { at: at(10, 5), result: 56000, ready: 61000, score: 9000 }));
+  Turns.add(turn('saved', { at: at(10, 20), result: 60000, ready: 72000, score: 12000, again: true, repeat: true }));
+  Turns.add(turn('unnamed', { at: at(10, 40), result: 80000, ready: 81000, score: 4000 }));
+  Turns.add(turn('untouched', { at: at(11, 2), ready: 10400 }));
+  Turns.add(turn('no-hits', { at: at(11, 10), ready: 13000 }));
+  Turns.add(turn('resized', { at: at(11, 30), ready: 7000 }));
+  return at(11, 45);
+}
+
+test('report: the summary plus released turns, turns an hour at the median, and the day by the clock', () => {
+  const now = reportedDay('.r1');
+  const r = Turns.report(today(), now);
+  assert.equal(r.started, 6);
+  assert.equal(r.played, 3);
+  assert.equal(r.released, 3, 'untouched, no-hits and resized turns left without a score');
+  assert.equal(r.medianReady, 72000);
+  assert.equal(r.perHour, 50, '3,600 seconds at a 72-second median turn');
+  assert.deepEqual(r.byHour, [{ hour: 10, count: 3 }, { hour: 11, count: 3 }]);
+  assert.deepEqual(r.peak, { hour: 10, count: 3 }, 'the earlier of two equal hours');
+  assert.equal(r.lastHour, 3);
+  assert.equal(Turns.report('2020-01-01').started, 0);
+});
+
+test('report: an empty day has no rate, no hours and no peak', () => {
+  fresh('.r2');
+  const r = Turns.report();
+  assert.equal(r.perHour, 0);
+  assert.equal(r.released, 0);
+  assert.deepEqual(r.byHour, []);
+  assert.equal(r.peak, null);
+});
+
+test('day report: plain text with the turns, the scores, returning initials and the climb', () => {
+  const now = reportedDay('.r3');
+  const flights = [
+    { id: 'a', name: 'JET', score: 30000, ts: now - 5000, rt: 480 },
+    { id: 'b', name: '???', score: 25000, ts: now - 4000, rt: 0 },
+    { id: 'c', name: 'JET', score: 31500, ts: now - 3000, rt: 450 }
+  ];
+  const text = dayReport({
+    day: today(), sky: 'FINALS', rules: 'sky-v2', build: 'test-build', now,
+    turns: Turns.report(today(), now), flights, back: returning(flights), climb: climbOf(flights)
+  });
+  const lines = text.split('\r\n');
+  assert.equal(lines[0], 'SKYFLICK day report');
+  assert.equal(lines[1], 'Day ' + today() + ', sky FINALS, rules sky-v2, build test-build.');
+  assert.match(lines[2], /^Written at 11:45 from one browser/);
+  for (const line of [
+    'Started: 6',
+    'Played to a result: 3 (saved with initials 2, left unnamed 1)',
+    'Released without a score: 3 (never touched 1, no cloud popped 1, window hidden 0, window resized 1)',
+    'Median turn, from the start action to a free station: 72 s',
+    'At that pace one station turns over 50 times an hour',
+    'Median time to the result screen: 60 s',
+    'Busiest hour: 10:00 with 3 turns',
+    'Turns by hour: 10:00 3, 11:00 3',
+    'Next turn started straight from the results screen: 1',
+    'Same initials as the save before: 1 (a hint of a replay, not proof)',
+    'Flights on the board: 3',
+    'Best score: 31,500. Median score: 30,000.',
+    'Initials with more than one flight: 1 (2 flights)',
+    'Latest flight beat the first: 1 of 1',
+    'Median change in score, first flight to latest: +1,500',
+    'Median change in flick time, first flight to latest: -30 ms (1 with a timed flick both times)',
+    'Initials are not identity: two people can share them.',
+    'Altitude: 86,500',
+    'Next layer: THUNDERHEADS at 100,000'
+  ]) assert.ok(lines.includes(line), 'missing line: ' + line);
+  assert.ok(lines.some(line => /^Layers reached: 1 \(CLOUD DECK \d\d:\d\d \?\?\?\)$/.test(line)), 'the layer, its time and the initials that reached it');
+  assert.equal(lines.at(-1), 'These are counts from this browser. They show what happened at the station, not why.');
+  assert.equal(/\u2014/.test(text), false);
+});
+
+test('day report: an empty day still reads cleanly', () => {
+  fresh('.r4');
+  const text = dayReport({ day: today(), sky: today(), rules: 'sky-v2', build: 'b', turns: Turns.report(), flights: [], back: returning([]), climb: climbOf([]) });
+  assert.match(text, /Started: 0/);
+  assert.match(text, /Median turn: no played turns yet/);
+  assert.match(text, /Flights on the board: 0/);
+  assert.match(text, /Initials with more than one flight: 0\r\n/);
+  assert.match(text, /Altitude: 0\r\nLayers reached: 0\r\nNext layer: CLOUD DECK at 50,000/);
+  assert.equal(/NaN|undefined|null|Infinity/.test(text), false);
+});

@@ -1,10 +1,11 @@
 // Second-screen leaderboard. Open board.html in another window on the same machine.
 // It hears about new scores, and about the run in progress, over BroadcastChannel and storage events,
 // so it needs no server and no Wi-Fi. Served by the booth relay it also gets every station's scores.
+// Beside the ranking it shows the climb: one altitude that every saved flight of the day adds to.
 import { Store, Relay, onChange, today } from './store.js';
-import { Turns } from './turns.js';
+import { Turns, dayReport } from './turns.js';
 import { qrMatrix } from './qr.js';
-import { ANON, cleanSky, RULESET } from './rules.js';
+import { ANON, cleanSky, RULESET, climbOf, returning } from './rules.js';
 import { BUILD, HOME } from './build.js';
 
 const $ = id => document.getElementById(id);
@@ -24,6 +25,7 @@ const num = v => v.toLocaleString('en-US');
 let flashId = null, flashTimer = null;
 let run = null, runTimer = null; // the flight in progress on this machine, if any
 let latestId = null, rememberedKey = '', qrLink = '';
+let seenLayer = null, upTimer = null; // the climb's layer at the last render, to notice a new one
 if (STAFF) { document.body.classList.add('staff'); $('staff-tools').hidden = false; $('turns').hidden = false; }
 
 // ----- the list -----
@@ -136,6 +138,38 @@ function card() {
   $('lstats').textContent = l ? l.acc + '% accuracy, ' + (l.rt ? l.rt + ' ms flick' : 'no flick time') + ', x' + l.combo + ' combo' : '';
 }
 
+// ----- the climb: every saved flight on this sky lifts one shared altitude -----
+// The bar runs from the layer already reached to the next one. Mint is what the day has banked.
+// A flight in the air, or landed and still entering initials, is a pink segment on top: the line
+// can see a layer coming before the score is saved. Nothing is stored for it; the numbers are read
+// from the scores on this screen.
+const pilot = name => (name === ANON ? 'an unnamed pilot' : name);
+const clock = ts => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+function climb() {
+  const c = climbOf(Store.top(today(), Infinity, context()));
+  const flying = run ? Math.max(0, run.score) : 0;
+  $('alt').textContent = num(c.total);
+  $('altfrom').textContent = c.name + ' ' + num(c.floor);
+  $('altnext').textContent = c.nextName + ' ' + num(c.next);
+  $('altbar').style.width = (100 * c.part) + '%';
+  $('altlive').style.width = (100 * Math.min(flying, c.toNext) / (c.next - c.floor)) + '%';
+  const last = c.breakers[c.breakers.length - 1];
+  let note = last ? last.name + ' reached at ' + clock(last.ts) + ' by ' + pilot(last.pilot) + '.' : 'Every point from every pilot lifts the booth.';
+  if (flying > 0) {
+    note = flying >= c.toNext ? 'This flight is on course for ' + c.nextName + '.'
+      : '+' + num(flying) + ' in flight. ' + num(c.toNext - flying) + ' to ' + c.nextName + '.';
+  }
+  $('altnote').textContent = note;
+  const box = $('climb');
+  box.classList.toggle('lifting', flying > 0);
+  if (seenLayer !== null && c.layer > seenLayer) { // a new layer: the card pulses for a few seconds
+    box.classList.remove('up'); void box.offsetWidth; box.classList.add('up');
+    clearTimeout(upTimer);
+    upTimer = setTimeout(() => $('climb').classList.remove('up'), 6000);
+  }
+  seenLayer = c.layer;
+}
+
 // ----- warm-up code: this sky on a phone, with the best score as a model pace -----
 // The link carries the sky and the best score only, which keeps the code coarse enough to scan
 // from the line. The phone needs its own connection; the booth does not.
@@ -161,21 +195,33 @@ function warmUp() {
 // ----- staff: what the play window on this PC has logged today -----
 function turnLog() {
   if (!STAFF) return;
-  const t = Turns.summary(today(), Date.now(), true);
+  const t = Turns.report(today(), Date.now(), true);
   $('tcount').textContent = num(t.started);
   $('tmedian').textContent = t.medianReady ? Math.round(t.medianReady / 1000) + ' s' : '-';
   $('thour').textContent = num(t.lastHour);
+  $('trate').textContent = t.perHour ? num(t.perHour) : '-';
+  $('tagain').textContent = num(t.again);
+  $('tfree').textContent = num(t.released);
+}
+// The same numbers, the board's scores and the climb as plain text for the event recap.
+function reportText() {
+  const flights = Store.top(today(), Infinity, context());
+  return dayReport({
+    day: today(), ...context(), build: BUILD, now: Date.now(),
+    turns: Turns.report(today(), Date.now(), true), flights, back: returning(flights), climb: climbOf(flights)
+  });
 }
 
 function render() {
   if (run && !matches(run)) { run = null; clearTimeout(runTimer); }
   paint(models());
   card();
+  climb();
   warmUp();
   const st = Store.dayStats(today(), context());
   $('runs').textContent = st.runs;
+  const runsWord = $('runsword'); if (runsWord) runsWord.textContent = st.runs === 1 ? 'flight' : 'flights';
   $('bestrt').textContent = st.bestRt ? st.bestRt + ' ms' : '-';
-  $('avgacc').textContent = st.runs ? st.avgAcc + '%' : '-';
   $('date').textContent = "TODAY'S TOP PILOTS  /  SKY " + context().sky;
   footer();
 }
@@ -258,16 +304,18 @@ async function resetDay() {
     render();
   }
 }
-function download(name, text) {
+function download(name, text, type = 'text/csv') {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function exportDay() { download('skyflick-' + today() + '.csv', Store.csv()); }
 function exportTurns() { download('skyflick-turns-' + today() + '.csv', Turns.csv()); }
+function exportReport() { download('skyflick-day-report-' + today() + '.txt', reportText(), 'text/plain'); }
 $('export-day').addEventListener('click', exportDay);
 $('export-turns').addEventListener('click', exportTurns);
+$('export-report').addEventListener('click', exportReport);
 $('clear-day').addEventListener('click', resetDay);
 $('remove-latest').addEventListener('click', () => { if (latestId) removeScore(latestId); });
 addEventListener('keydown', e => {

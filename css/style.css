@@ -35,19 +35,22 @@ body.board{background:transparent;font-weight:900}html:has(body.board){backgroun
 .staff #list li{grid-template-columns:3.2em 1fr auto auto auto}
 .x{font:inherit;font-size:.42em;letter-spacing:.04em;color:#fff;background:rgba(255,59,92,.3);border:1px solid #ff3b5c;border-radius:8px;padding:.35em .7em;cursor:pointer}
 .x:hover{background:#ff3b5c}
-.board aside{min-height:0;overflow:hidden}
-.card{background:rgba(10,10,40,.7);border:2px solid rgba(255,79,168,.5);border-radius:18px;padding:2.4vh 2vw;margin-bottom:2.4vh;text-align:center}
-.card h2{margin:0;color:#ff4fa8;font-size:2.4vh;letter-spacing:.1em}
-.card .big{font-size:5vh;margin-top:1vh}
-.card .score{font-size:9vh;line-height:1.15;color:#ffd23f;text-shadow:0 0 24px #ffd23f}
-#lstats{font-family:system-ui,sans-serif;font-weight:700;color:#7cc4ff;font-size:2vh;min-height:2.6vh}
+/* The right-hand column is a stack that never cuts a card: cards keep their size, and the last
+   block (.spare) gives way first. Sizes follow the screen height, capped by the column's own width
+   (cqw) so a tall or narrow screen cannot push text past the card. */
+.board aside{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:1.8vh;container-type:inline-size}
+.card{flex:none;min-width:0;box-sizing:border-box;background:rgba(10,10,40,.7);border:2px solid rgba(255,79,168,.5);border-radius:18px;padding:2vh 2vw;text-align:center}
+.card h2{margin:0;color:#ff4fa8;font-size:2.4vh;font-size:min(2.4vh,6cqw);letter-spacing:.1em}
+.card .big{font-size:4.6vh;font-size:min(4.6vh,9cqw);margin-top:.8vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .score{font-size:8.4vh;font-size:min(8.4vh,17cqw);line-height:1.15;color:#ffd23f;text-shadow:0 0 24px #ffd23f}
+#lstats{font-family:system-ui,sans-serif;font-weight:700;color:#7cc4ff;font-size:2vh;font-size:min(2vh,4.2cqw);min-height:1.3em}
 .card.pop{animation:pop .7s ease}
 .card.flying{border-color:#ff4fa8;box-shadow:0 0 40px rgba(255,79,168,.45)}
 .bar{height:1.2vh;margin:.8vh 8% 1.2vh;border-radius:1vh;background:rgba(255,255,255,.14);overflow:hidden}
 .bar i{display:block;height:100%;width:100%;background:#3ad6ff;box-shadow:0 0 12px #3ad6ff;transition:width .2s linear}
 /* the chase: the rival's score at this moment of its run above the pilot's score now */
 .chase{display:grid;gap:.5vh;margin:0 8% .9vh}
-.lane{display:grid;grid-template-columns:3.6em minmax(0,1fr);align-items:center;column-gap:.8vw;font-size:1.9vh;text-align:left}
+.lane{display:grid;grid-template-columns:3.6em minmax(0,1fr);align-items:center;column-gap:.8vw;font-size:1.9vh;font-size:min(1.9vh,4cqw);text-align:left}
 .lane b{color:#ffd23f;white-space:nowrap;overflow:hidden}
 .lane span{display:block;height:1.4vh;border-radius:1vh;background:rgba(255,255,255,.12);overflow:hidden}
 .lane i{display:block;height:100%;width:0;border-radius:1vh;background:#ffd23f;box-shadow:0 0 10px #ffd23f;transition:width .2s linear}
@@ -55,17 +58,41 @@ body.board{background:transparent;font-weight:900}html:has(body.board){backgroun
 .lane.you i{background:#ff4fa8;box-shadow:0 0 10px #ff4fa8}
 .chase[hidden],.card[hidden]{display:none}
 @keyframes pop{30%{transform:scale(1.07);box-shadow:0 0 50px #ff4fa8}}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1vw}
-.stats span{display:block;font-size:3.4vh;color:#5cffc8;white-space:nowrap}
-.stats label{font-size:1.4vh;color:#7cc4ff;letter-spacing:.08em}
-.cta{text-align:center;color:#ffd23f;font-size:2.4vh;margin:0}
+/* the climb: one shared altitude for the day. Mint is what the booth has banked; pink is the
+   flight in the air, which lands on the bar when its score is saved. */
+.climb{padding:1.4vh 2vw 1.3vh}
+.alt{display:flex;align-items:baseline;justify-content:space-between;gap:1.2vw;white-space:nowrap}
+.alt b{font-size:4.4vh;font-size:min(4.4vh,9.5cqw);line-height:1.1;color:#5cffc8;text-shadow:0 0 18px rgba(92,255,200,.6)}
+.lift{display:flex;height:1.5vh;margin:.5vh 0;border-radius:1vh;background:rgba(255,255,255,.14);overflow:hidden}
+.lift i{display:block;flex:none;height:100%;width:0;transition:width .3s ease}
+#altbar{background:#5cffc8;box-shadow:0 0 12px #5cffc8}
+#altlive{background:#ff4fa8;box-shadow:0 0 12px #ff4fa8}
+/* under the bar: the layer already reached on the left, the one ahead on the right */
+.ends{display:flex;justify-content:space-between;gap:1vw;font-size:1.5vh;font-size:min(1.5vh,3.1cqw);line-height:1.25;white-space:nowrap}
+.ends span{min-width:0;overflow:hidden;text-overflow:ellipsis;color:#ffd23f}
+.ends span:first-child{color:#7cc4ff}
+#altnote{margin:.5vh 0 0;font-family:system-ui,sans-serif;font-weight:700;color:#7cc4ff;font-size:1.7vh;font-size:min(1.7vh,3.5cqw);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.climb.lifting{border-color:#5cffc8}
+.climb.up{animation:layer 1.2s ease 4}
+@keyframes layer{50%{border-color:#5cffc8;box-shadow:0 0 46px #5cffc8;transform:scale(1.02)}}
+/* staff: the play window's turn log, six numbers */
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.6vh 1vw;padding:1.1vh 1vw}
+.stats span{display:block;font-size:3vh;font-size:min(3vh,6.6cqw);line-height:1.15;color:#5cffc8;white-space:nowrap}
+.stats label{display:block;font-size:1.3vh;font-size:min(1.3vh,2.6cqw);line-height:1.2;color:#7cc4ff;letter-spacing:.06em}
 /* warm-up code for the line: white quiet zone, hard pixel edges */
-.home{display:flex;align-items:center;gap:1.6vw;text-align:left;padding:1.6vh 1.4vw}
-.home canvas{flex:none;width:17vh;height:17vh;border-radius:1vh;background:#fff;image-rendering:pixelated}
+.home{display:flex;align-items:center;gap:1.6vw;text-align:left;padding:1.4vh 1.4vw}
+.home canvas{flex:none;width:17vh;height:17vh;width:min(17vh,36cqw);height:min(17vh,36cqw);border-radius:1vh;background:#fff;image-rendering:pixelated}
 .home p{margin:0;min-width:0}
-.home b{display:block;color:#ffd23f;font-size:2.4vh;letter-spacing:.05em;line-height:1.2}
-.home span{display:block;margin-top:.6vh;font-family:system-ui,sans-serif;font-weight:700;color:#7cc4ff;font-size:1.9vh;line-height:1.3}
-.staff .cta{display:none}
+.home b{display:block;color:#ffd23f;font-size:2.4vh;font-size:min(2.4vh,5cqw);letter-spacing:.05em;line-height:1.2}
+.home span{display:block;margin-top:.6vh;font-family:system-ui,sans-serif;font-weight:700;color:#7cc4ff;font-size:1.9vh;font-size:min(1.9vh,4cqw);line-height:1.3}
+/* The call to action and the day's numbers take whatever room is left. A line that does not fit
+   wraps into a second column outside the clipped box, so it disappears whole instead of being cut. */
+.spare{flex:1 1 0;min-height:0;display:flex;flex-flow:column wrap;align-content:flex-start;overflow:hidden;gap:.5vh 0}
+.spare::before{content:"";flex:none;width:100%;height:0;margin-bottom:-.5vh}
+.spare p{flex:none;width:100%;margin:0;text-align:center}
+.cta{color:#ffd23f;font-size:2.2vh;font-size:min(2.2vh,3.6cqw);line-height:1.25;white-space:nowrap}
+.day{font-family:system-ui,sans-serif;font-weight:700;color:#7cc4ff;font-size:1.6vh;font-size:min(1.6vh,2.9cqw);line-height:1.3;white-space:nowrap}
+.staff .spare{display:none}
 .board footer{text-align:center;font-family:system-ui,sans-serif;font-weight:700;color:rgba(255,255,255,.45);font-size:1.4vh;margin-top:1vh;min-height:1.8vh}
 .board footer p{margin:0}
 #staff-tools{display:flex;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap}
@@ -75,8 +102,8 @@ body.board{background:transparent;font-weight:900}html:has(body.board){backgroun
 #staff-tools button:focus-visible{outline:3px solid #ffd23f;outline-offset:3px}
 @media (max-width:800px){
   .cols{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto;gap:1.5vh}
-  .board aside .stats,.board aside .cta,.board aside .home{display:none}
-  .card{margin-bottom:0;padding:1.2vh 4vw}
+  .board aside .stats,.board aside .spare,.board aside .home,.board aside .climb{display:none}
+  .card{padding:1.2vh 4vw}
   .card .big{font-size:3vh;margin-top:.4vh}.card .score{font-size:5vh}
   #list li{font-size:min(3vh,4.6vw)}
 }

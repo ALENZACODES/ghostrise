@@ -25,21 +25,28 @@
         </div>
         <div id="lstats"></div>
       </div>
-      <div class="card stats">
-        <div><span id="runs">0</span><label>SCORES ON THIS SKY TODAY</label></div>
-        <div><span id="bestrt">-</span><label>FASTEST FLICK</label></div>
-        <div><span id="avgacc">-</span><label>AVERAGE ACCURACY</label></div>
+      <div class="card climb" id="climb">
+        <div class="alt"><h2>THE CLIMB</h2><b id="alt">0</b></div>
+        <div class="lift" role="img" aria-label="Progress from the last layer of the climb to the next"><i id="altbar"></i><i id="altlive"></i></div>
+        <div class="ends"><span id="altfrom">RUNWAY 0</span><span id="altnext">CLOUD DECK 50,000</span></div>
+        <p id="altnote">Every point from every pilot lifts the booth.</p>
       </div>
       <div class="card stats" id="turns" hidden>
         <div><span id="tcount">0</span><label>TURNS TODAY, THIS PC</label></div>
         <div><span id="tmedian">-</span><label>MEDIAN TURN</label></div>
         <div><span id="thour">0</span><label>LAST 60 MINUTES</label></div>
+        <div><span id="trate">-</span><label>TURNS AN HOUR AT THAT PACE</label></div>
+        <div><span id="tagain">0</span><label>STRAIGHT BACK IN</label></div>
+        <div><span id="tfree">0</span><label>RELEASED, NO SCORE</label></div>
       </div>
       <div class="card home" id="home" hidden>
         <canvas id="qr" width="1" height="1" role="img" aria-label="Code that opens the game on today's sky"></canvas>
         <p><b>WAITING? WARM UP.</b><span id="hometext">Scan to fly today's sky on your phone.</span></p>
       </div>
-      <p class="cta">Play at the booth. 45 seconds of play. One sky to chase.</p>
+      <div class="spare">
+        <p class="cta">Play at the booth. 45 seconds of play.</p>
+        <p class="day"><span id="runs">0</span> <span id="runsword">flights</span> on this sky today / fastest flick <span id="bestrt">-</span></p>
+      </div>
     </aside>
   </section>
   <footer>
@@ -47,6 +54,7 @@
     <nav id="staff-tools" aria-label="Leaderboard staff tools" hidden>
       <button id="export-day" type="button">EXPORT ALL SKIES CSV</button>
       <button id="export-turns" type="button">EXPORT TURNS</button>
+      <button id="export-report" type="button">EXPORT DAY REPORT</button>
       <button id="remove-latest" type="button" disabled>REMOVE LATEST</button>
       <button id="clear-day" type="button">CLEAR ALL SKIES TODAY</button>
     </nav>

@@ -1,6 +1,7 @@
 // Turn log for one play station: what each turn did and how long the station was busy.
 // It keeps times, outcomes and the score. No initials are stored here, and nothing leaves this
-// browser unless staff export it. The staff screen and the booth title read the summary.
+// browser unless staff export it. The staff screen and the booth title read the summary, and the
+// day report at the end of this file puts the same counts into plain text for the booth lead.
 import { today } from './store.js';
 import { median } from './rules.js';
 
@@ -98,6 +99,24 @@ export const Turns = {
     return value;
   },
 
+  // The summary plus what a booth lead asks at the end of a day: turns released without a score,
+  // what the median turn means for an hour at one station, and how the day was spread by the clock.
+  report(day = today(), now = Date.now(), fresh = false) {
+    const sum = this.summary(day, now, fresh), hours = new Map();
+    for (const t of this.all()) {
+      if (t.day !== day) continue;
+      const hour = new Date(t.at).getHours();
+      hours.set(hour, (hours.get(hour) || 0) + 1);
+    }
+    const byHour = [...hours].sort((a, b) => a[0] - b[0]).map(([hour, count]) => ({ hour, count }));
+    return {
+      ...sum,
+      released: sum.untouched + sum.noHits + sum.hidden + sum.resized,
+      perHour: sum.medianReady ? Math.floor(3600000 / sum.medianReady) : 0,
+      byHour, peak: byHour.reduce((a, b) => (!a || b.count > a.count ? b : a), null)
+    };
+  },
+
   csv(day = today()) {
     const rows = [['day', 'start_time', 'outcome', 'seconds_to_result', 'seconds_to_ready', 'score', 'next_turn_from_results', 'same_initials_as_previous']];
     for (const t of this.all(true).filter(t => day === null || t.day === day)) {
@@ -115,3 +134,57 @@ export const Turns = {
   }
 };
 
+// ----- day report -----
+// The day in plain text for whoever runs the booth: what the station logged, what the board holds
+// and how far the climb got. `turns` is Turns.report(), `flights` the day's scores on one sky and
+// rules, `back` and `climb` the readings of those scores from the rules module. The report states
+// counts from one browser and draws no conclusions from them.
+export function dayReport({ day, sky, rules, build, now = Date.now(), turns, flights = [], back = null, climb = null }) {
+  const n = v => Math.round(v).toLocaleString('en-US');
+  const s = ms => Math.round(ms / 1000) + ' s';
+  const clock = ts => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const hour = h => String(h).padStart(2, '0') + ':00';
+  const signed = v => (v > 0 ? '+' : '') + n(v);
+  const out = [
+    'SKYFLICK day report',
+    'Day ' + day + ', sky ' + sky + ', rules ' + rules + ', build ' + build + '.',
+    'Written at ' + clock(now) + ' from one browser: the turn log of the play window in this profile and the scores this screen holds.',
+    '',
+    'TURNS AT THIS STATION',
+    'Started: ' + n(turns.started),
+    'Played to a result: ' + n(turns.played) + ' (saved with initials ' + n(turns.saved) + ', left unnamed ' + n(turns.unnamed) + ')',
+    'Released without a score: ' + n(turns.released) + ' (never touched ' + n(turns.untouched) + ', no cloud popped ' + n(turns.noHits)
+      + ', window hidden ' + n(turns.hidden) + ', window resized ' + n(turns.resized) + ')'
+  ];
+  if (turns.medianReady) {
+    out.push('Median turn, from the start action to a free station: ' + s(turns.medianReady));
+    out.push('At that pace one station turns over ' + n(turns.perHour) + ' times an hour');
+  } else out.push('Median turn: no played turns yet');
+  if (turns.medianResult) out.push('Median time to the result screen: ' + s(turns.medianResult));
+  if (turns.peak) out.push('Busiest hour: ' + hour(turns.peak.hour) + ' with ' + n(turns.peak.count) + (turns.peak.count === 1 ? ' turn' : ' turns'));
+  if (turns.byHour.length) out.push('Turns by hour: ' + turns.byHour.map(h => hour(h.hour) + ' ' + n(h.count)).join(', '));
+  out.push('Next turn started straight from the results screen: ' + n(turns.again));
+  out.push('Same initials as the save before: ' + n(turns.repeat) + ' (a hint of a replay, not proof)');
+
+  out.push('', 'SCORES ON THIS SKY AND RULES', 'Flights on the board: ' + n(flights.length));
+  if (flights.length) {
+    const scores = flights.map(e => e.score);
+    out.push('Best score: ' + n(Math.max(...scores)) + '. Median score: ' + n(median(scores)) + '.');
+  }
+  if (back) {
+    out.push('Initials with more than one flight: ' + n(back.initials) + (back.initials ? ' (' + n(back.flights) + ' flights)' : ''));
+    if (back.initials) {
+      out.push('Latest flight beat the first: ' + n(back.improved) + ' of ' + n(back.initials));
+      out.push('Median change in score, first flight to latest: ' + signed(back.medianScore));
+      if (back.timed) out.push('Median change in flick time, first flight to latest: ' + signed(back.medianFlick) + ' ms (' + n(back.timed) + ' with a timed flick both times)');
+      out.push('Initials are not identity: two people can share them.');
+    }
+  }
+  if (climb) {
+    out.push('', 'THE CLIMB', 'Altitude: ' + n(climb.total));
+    out.push('Layers reached: ' + n(climb.layer) + (climb.breakers.length ? ' (' + climb.breakers.map(b => b.name + ' ' + clock(b.ts) + ' ' + b.pilot).join(', ') + ')' : ''));
+    out.push('Next layer: ' + climb.nextName + ' at ' + n(climb.next));
+  }
+  out.push('', 'These are counts from this browser. They show what happened at the station, not why.');
+  return out.join('\r\n');
+}
