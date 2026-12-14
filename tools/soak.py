@@ -8,6 +8,8 @@ Serve the repo first, for example:   python3 -m http.server 8000 --bind 127.0.0.
 By default the bot plays in booth mode on a leaderboard already holding 2,000 scores, and does what
 real fans do: taps and walks away, leaves the initials screen untouched, double-clicks SAVE SCORE,
 lets the results screen time out. Each of those has one correct outcome; anything else is a fault.
+The output also carries the station's own turn log for the run (turnLog): turns by outcome and the
+median time from a start action to a free station. Those are the bot's times, not a person's.
 Add --headed to watch it on a real display, which is also how to get frame rates for real hardware
 (headless Chrome draws in software).
 """
@@ -40,7 +42,7 @@ SUMMARY = """() => { const s = window.__soak, k = window.__skyflick; const secs 
     faults: s.faults, faultLog: s.faultLog, errors: s.errors, frames: s.frames, fps: +(s.frames / secs).toFixed(1),
     frameMs: { p50: pct(0.5), p95: pct(0.95), p99: pct(0.99) }, longFrames: s.longFrames, longFramePct: +(100 * s.longFrames / Math.max(1, s.frames)).toFixed(2),
     maxTargets: s.maxEntities, maxParticles: s.maxParts, heapStartMB: mb(s.heapStart), heapNowMB: mb(s.heapNow), heapAfterGcMB: s.heapAfterGc,
-    scores: s.scores, boardSize: k.Store.all().length, build: k.BUILD, state: k.state }; }"""
+    scores: s.scores, boardSize: k.Store.all().length, turnLog: k.Turns ? k.Turns.summary() : null, build: k.BUILD, state: k.state }; }"""
 
 query = '?soak' + ('' if args.no_booth else '&booth') + (f'&fill={args.fill}' if args.fill else '') + (f'&run={args.run}' if args.run else '')
 chrome = os.environ.get('CHROME')

@@ -26,10 +26,13 @@ W, H = 1280, 720
 results = []
 
 STATE = """() => { const k = window.__skyflick, g = k.g; return { state: k.state, stateT: k.stateT, initials: k.initials,
-  last: k.lastEntry ? { name: k.lastEntry.name, score: k.lastEntry.score, rt: k.lastEntry.rt, bestRt: k.lastEntry.bestRt } : null,
-  saved: k.Store.all().length, buttons: k.buttons,
+  last: k.lastEntry ? { name: k.lastEntry.name, score: k.lastEntry.score, rt: k.lastEntry.rt, bestRt: k.lastEntry.bestRt, pace: k.lastEntry.pace || '' } : null,
+  saved: k.Store.all().length, buttons: k.buttons, sky: k.sky, link: k.link, race: k.race, report: k.report,
+  turns: k.Turns.all().map(t => t.out),
   g: g ? { t: g.t, score: g.score, combo: g.combo, hits: g.hits, shots: g.shots, stormHits: g.stormHits, flick: g.flick.slice(-3), phase: g.phase,
+    mode: g.mode, field: g.field.length, place: g.race ? g.race.place : 0,
     targets: g.targets.map(o => ({ kind: o.kind, x: o.x, y: o.y, r: o.r, born: o.born, life: o.life })) } : null }; }"""
+first_cloud = {}  # where the first cloud of a run appeared, to compare between runs
 
 
 def ok(name, cond, detail=''):
@@ -104,6 +107,11 @@ def run_a(g):
     ok('booth title has no sound button for fans to switch off', not any(b['label'].startswith('SND') for b in s['buttons']), s['buttons'])
     g.start()
     began = g.page.evaluate('performance.now()')
+    s = g.st()
+    ok('on an empty board the first flight races the host pace', s['g']['mode'] == 'house' and s['g']['field'] == 1, (s['g']['mode'], s['g']['field']))
+    first = [o for o in s['g']['targets'] if o['kind'] == 'puff']
+    first_cloud['a'] = (round(first[0]['x']), round(first[0]['y'])) if first else None
+    place_before_three = None
     comet_seen = False
     combo_before_exit = None
     comet_checked = slow_checked = edge_checked = arm_checked = body_checked = False
@@ -113,6 +121,8 @@ def run_a(g):
             break
         gg = s['g']
         t = gg['t']
+        if t < 2.9:
+            place_before_three = gg['place']
         comets = [o for o in gg['targets'] if o['kind'] == 'comet']
         storms = [o for o in gg['targets'] if o['kind'] == 'storm']
         puffs = sorted([o for o in gg['targets'] if o['kind'] == 'puff'], key=lambda o: o['born'])
@@ -206,8 +216,19 @@ def run_a(g):
     g.click(*spot)
     g.press('NEXT PILOT')
     ok('a double-click on SAVE SCORE does not skip the results', g.st()['state'] == 'results')
-    last = g.st()['last']
+    s = g.st()
+    last = s['last']
     ok('flick time follows the scripted click interval and display filter', last and 200 <= last['rt'] <= 500 and last['bestRt'] >= 120, last)
+
+    # ----- what the run leaves behind for the race, the report and the trip home -----
+    pace = last['pace'].split('.') if last else []
+    ok('a saved run keeps its pace: fifteen samples that end on the score', len(pace) == 15 and int(pace[-1], 36) == last['score'] and 0 < int(pace[0], 36) < last['score'], last)
+    ok('no place is called in the first three seconds', place_before_three == 0, place_before_three)
+    rep = s['report'] or {}
+    ok('the results carry a flight report: one line for each phase and a tip',
+       all(1 <= (rep.get(k) or {}).get('pips', 0) <= 5 for k in ('flick', 'track', 'storm')) and 'median' in rep['flick']['line'] and 'dodged' in rep['storm']['line'] and len(rep.get('tip', '')) > 10, rep)
+    ok('the race against the host has a verdict', s['race'] and s['race']['mode'] == 'house' and s['race']['label'] == 'NIM', s['race'])
+    ok('the take-home link is on the public address and names this sky', s['link'].startswith('https://') and ('?sky=' + s['sky'] + '&ghost=') in s['link'] and len(s['link']) <= 122, s['link'])
 
     # ----- booth reset -----
     g.run(20500)
@@ -219,6 +240,8 @@ def run_a(g):
 def run_b(g):
     saved = g.st()['saved']
     g.start()
+    first = [o for o in g.st()['g']['targets'] if o['kind'] == 'puff']
+    ok('every run today opens on the same first cloud', first and first_cloud.get('a') == (round(first[0]['x']), round(first[0]['y'])), (first_cloud.get('a'), first[:1]))
     s = g.until(lambda s: s['state'] != 'play', limit_s=20, step=250)
     ok('a run nobody touches goes back to the title within 9 seconds', s['state'] == 'attract')
     ok('an untouched run saves nothing', s['saved'] == saved, (saved, s['saved']))
@@ -235,6 +258,8 @@ def run_c(g):
 def run_d(g):
     saved = g.st()['saved']
     g.start()
+    s = g.st()
+    ok('a later pilot races every run saved today as a ghost', s['g']['mode'] == 'field' and s['g']['field'] == saved, (s['g']['mode'], s['g']['field'], saved))
     g.pop(4)
     s = g.until(lambda s: s['state'] != 'play', limit_s=20, step=250)
     ok('in booth mode a run left alone for 10 seconds ends', s['state'] == 'entry', s['state'])
@@ -279,6 +304,11 @@ def handoff_and_clock_checks(g):
     g.until(lambda s: s['state'] == 'entry', limit_s=20, step=250)
     g.page.clock.fast_forward(31000)
     ok('an initials timeout uses elapsed time across a frame stall', g.st()['state'] == 'attract' and g.st()['saved'] == saved + 1)
+    want = ['saved', 'untouched', 'no-hits', 'unnamed', 'saved', 'saved', 'untouched', 'hidden', 'unnamed']
+    ok('the turn log holds every turn of this session with its outcome', g.st()['turns'] == want, g.st()['turns'])
+    log = g.page.evaluate("() => { const t = window.__skyflick.Turns; return { sum: t.summary(), csv: t.csv().split('\\r\\n').length, text: localStorage.getItem(t.key()) }; }")
+    ok('the turn log counts played turns, times them and stores no initials',
+       log['sum']['started'] == 9 and log['sum']['played'] == 5 and log['sum']['medianReady'] > 10000 and log['csv'] == 10 and 'SKY' not in log['text'], log['sum'])
 
 
 def board_checks(b):
@@ -311,6 +341,12 @@ def board_checks(b):
     pg.wait_for_timeout(500)
     live = bd.evaluate("""() => { const li = document.querySelector('#list li.live'); return li ? { text: li.textContent, rows: document.querySelectorAll('#list li').length, card: document.querySelector('#ltitle').textContent, bar: !document.querySelector('#lbarwrap').hidden } : null; }""")
     ok('the run in progress shows as a live row on the leaderboard screen', live and 'NOW FLYING' in live['text'] and live['rows'] == 10 and live['card'] == 'NOW FLYING' and live['bar'], live)
+    pg.wait_for_timeout(2200)  # past second three of the run, when places are called
+    chase = bd.evaluate("""() => ({ lanes: !document.querySelector('#chase').hidden, rival: document.querySelector('#cname').textContent, head: document.querySelector('#lname').textContent,
+      row: (document.querySelector('#list li.live') || {}).textContent || '', you: parseFloat(document.querySelector('#ybar').style.width), other: parseFloat(document.querySelector('#cbar').style.width) })""")
+    ok('the leaderboard screen shows the chase: a place on pace and two lanes', chase['lanes'] and chase['rival'].startswith('T') and chase['head'].startswith('ON PACE FOR #') and 'on pace' in chase['row'] and max(chase['you'], chase['other']) == 100, chase)
+    code = bd.evaluate("() => ({ shown: !document.querySelector('#home').hidden, size: document.querySelector('#qr').width, text: document.querySelector('#hometext').textContent })")
+    ok('the leaderboard screen offers the line a warm-up code', code['shown'] and code['size'] >= 29 * 8 and 'phone' in code['text'], code)
     pg.close()  # the fan's window disappears mid-run
     bd.wait_for_timeout(3600)
     gone = bd.evaluate("() => ({ live: !!document.querySelector('#list li.live'), card: document.querySelector('#ltitle').textContent })")
@@ -320,6 +356,8 @@ def board_checks(b):
     st.goto(BASE + '/board.html?staff')
     st.wait_for_timeout(300)
     ok('the staff screen has a remove button on every row', st.evaluate("() => document.querySelectorAll('#list li .x').length") == 10)
+    panel = st.evaluate("() => ({ log: !document.querySelector('#turns').hidden, code: document.querySelector('#home').hidden, turns: document.querySelector('#tcount').textContent })")
+    ok('the staff screen shows the turn log instead of the warm-up code', panel['log'] and panel['code'] and panel['turns'].isdigit(), panel)
     st.on('dialog', lambda d: d.accept())
     st.click('#list li:first-child .x')
     st.wait_for_timeout(300)
