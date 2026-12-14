@@ -98,14 +98,14 @@ test('the block list is sane: three letters each, no repeats, sorted', () => {
 });
 
 test('the relay (Java) and the game (JavaScript) block exactly the same words', () => {
-  const java = readFileSync(new URL('../server/src/dev/skyflick/relay/Names.java', import.meta.url), 'utf8');
+  const java = readFileSync(new URL('../server/src/dev/ghostrise/relay/Names.java', import.meta.url), 'utf8');
   const set = java.slice(java.indexOf('Set.of('), java.indexOf(');', java.indexOf('Set.of(')));
   const words = [...set.matchAll(/"([A-Z0-9]{3})"/g)].map(m => m[1]).sort();
   assert.deepEqual(words, [...R.BLOCKED].sort());
 });
 
 test('the relay and the game agree on how digits read as letters', () => {
-  const java = readFileSync(new URL('../server/src/dev/skyflick/relay/Names.java', import.meta.url), 'utf8');
+  const java = readFileSync(new URL('../server/src/dev/ghostrise/relay/Names.java', import.meta.url), 'utf8');
   const pairs = [...java.matchAll(/case '(\d)' -> '([A-Z])'/g)].map(m => m[1] + m[2]).sort();
   assert.deepEqual(pairs, ['0O', '1I', '3E', '4A', '5S', '7T', '8B']);
   assert.equal(R.canon('0134578'), 'OIEASTB');

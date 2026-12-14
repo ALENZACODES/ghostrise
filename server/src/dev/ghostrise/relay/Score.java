@@ -1,4 +1,4 @@
-package dev.skyflick.relay;
+package dev.ghostrise.relay;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

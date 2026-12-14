@@ -316,9 +316,9 @@ function download(name, text, type = 'text/csv') {
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-function exportDay() { download('skyflick-' + today() + '.csv', Store.csv()); }
-function exportTurns() { download('skyflick-turns-' + today() + '.csv', Turns.csv()); }
-function exportReport() { download('skyflick-day-report-' + today() + '.txt', reportText(), 'text/plain'); }
+function exportDay() { download('ghostrise-' + today() + '.csv', Store.csv()); }
+function exportTurns() { download('ghostrise-turns-' + today() + '.csv', Turns.csv()); }
+function exportReport() { download('ghostrise-day-report-' + today() + '.txt', reportText(), 'text/plain'); }
 $('export-day').addEventListener('click', exportDay);
 $('export-turns').addEventListener('click', exportTurns);
 $('export-report').addEventListener('click', exportReport);

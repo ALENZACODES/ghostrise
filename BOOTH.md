@@ -1,8 +1,8 @@
-# SKYFLICK at your booth
+# GHOSTRISE at your booth
 
 A fan starts a 45-second run, enters initials and sees their score, their place and a short flight report. Each race uses today's retained runs on the same sky and course rules. Saved points contribute to the climb, one shared altitude drawn from those records. NEXT PILOT starts with empty initials; leaving the results alone returns the game to its title. A second window follows the local run and shows the chase and the climb to the line.
 
-This guide describes build **2026.12.14-8**, course rules `sky-v2`. The README lists which checks ran on which build. Its relay, browser and 10-minute soak results for build 8 come from automated runs on a cloud machine, not from booth hardware. Check the current build on the intended hardware before opening the station.
+This guide describes build **2026.12.14-9**, course rules `sky-v2`. The README lists which checks ran on which build. Its relay, browser and 10-minute soak results for build 8 come from automated runs on a cloud machine, not from booth hardware. Check the current build on the intended hardware before opening the station.
 
 ## Pick a setup
 
@@ -19,8 +19,8 @@ Use one play window per browser profile. For a competition, keep the same sky an
 
 ## One PC, two monitors
 
-1. While online, open `https://alenza.dev/skyflick/?booth` in a normal browser profile.
-2. Open `https://alenza.dev/skyflick/board.html` in a second window of that same profile and move it to the other monitor. Use F11 for the board.
+1. While online, open `https://alenza.dev/ghostrise/?booth` in a normal browser profile.
+2. Open `https://alenza.dev/ghostrise/board.html` in a second window of that same profile and move it to the other monitor. Use F11 for the board.
 3. Wait for offline preparation. Check the build on the game title, confirm matching course labels on both windows and check for storage warnings.
 4. Disconnect the internet and reload both windows. Play a turn, save it and confirm that it appears on the board. Restore the connection only if needed to finish preparation.
 
@@ -32,11 +32,11 @@ No internet even during preparation? Use the booth kit on this PC and open the l
 
 ## Several stations
 
-1. Prepare the `skyflick-booth.zip` kit using the README instructions. Back up any existing relay score file before using this version. On the relay laptop, install Java 21, unzip the kit and open `start-booth.bat` on Windows, `start-booth.command` on macOS or `start-booth.sh` on Linux.
+1. Prepare the `ghostrise-booth.zip` kit using the README instructions. Back up any existing relay score file before using this version. On the relay laptop, install Java 21, unzip the kit and open `start-booth.bat` on Windows, `start-booth.command` on macOS or `start-booth.sh` on Linux.
 2. Open the printed **Play stations** link on each station, **Big screen** on the TV and **Staff screen** on the staff device. Check that every component is the current build and uses the same sky and rules. An older relay can discard fields the new course needs.
 3. Test a saved score from each station. Keep the laptop awake and leave its launcher window open.
 
-Use the booth's own network. The launchers have two optional settings: `SKYFLICK_STATION_KEY` restricts who can post scores, and `SKYFLICK_STAFF_KEY` enables staff removals and resets. Set both before opening the links. Keep the station link with its key for staff setup.
+Use the booth's own network. The launchers have two optional settings: `GHOSTRISE_STATION_KEY` restricts who can post scores, and `GHOSTRISE_STAFF_KEY` enables staff removals and resets. Set both before opening the links. Keep the station link with its key for staff setup.
 
 Stations can play through a relay outage once loaded. They retry queued scores when the relay returns. A remote station cannot load or reload the game while the relay laptop is unreachable. Synchronize the booth machines' clocks before play; day boundaries, the day's sky and clear-day cutoffs use those clocks.
 

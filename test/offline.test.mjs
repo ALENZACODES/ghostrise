@@ -8,9 +8,9 @@ import { BUILD } from '../js/build.js';
 
 const source = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
 const files = JSON.parse(source.match(/const FILES = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
-const scope = 'https://example.test/skyflick/';
+const scope = 'https://example.test/ghostrise/';
 const urls = files.map(file => new URL(file, scope).href);
-const cacheName = 'skyflick-' + BUILD;
+const cacheName = 'ghostrise-' + BUILD;
 
 function worker({ failedFetch = '', failedPut = '', servedBuild = BUILD } = {}) {
   const handlers = new Map(), storage = new Map();
@@ -68,7 +68,7 @@ function worker({ failedFetch = '', failedPut = '', servedBuild = BUILD } = {}) 
     async status() {
       let work, reply;
       handlers.get('message')({
-        data: { type: 'skyflick-cache-status' }, ports: [{ postMessage(value) { reply = value; } }],
+        data: { type: 'ghostrise-cache-status' }, ports: [{ postMessage(value) { reply = value; } }],
         waitUntil(promise) { work = promise; }
       });
       await work;
@@ -79,10 +79,10 @@ function worker({ failedFetch = '', failedPut = '', servedBuild = BUILD } = {}) 
 
 test('install completes every file in one version and leaves an active game running', async () => {
   const w = worker();
-  w.storage.set('skyflick-previous', new Map([['old', new Response('old')]]));
+  w.storage.set('ghostrise-previous', new Map([['old', new Response('old')]]));
   await w.lifecycle('install');
   assert.equal(w.storage.get(cacheName).size, files.length);
-  assert.ok(w.storage.has('skyflick-previous'));
+  assert.ok(w.storage.has('ghostrise-previous'));
   assert.equal(w.counts().skips, 0);
   assert.equal(w.counts().claims, 0);
   const status = await w.status();
@@ -92,10 +92,10 @@ test('install completes every file in one version and leaves an active game runn
 
 test('an HTTP failure during installation leaves the previous complete build intact', async () => {
   const w = worker({ failedFetch: 'js/art.js' });
-  w.storage.set('skyflick-previous', new Map([['old', new Response('old')]]));
+  w.storage.set('ghostrise-previous', new Map([['old', new Response('old')]]));
   await assert.rejects(w.lifecycle('install'), /Cannot cache/);
   assert.equal(w.storage.has(cacheName), false);
-  assert.equal(w.storage.get('skyflick-previous').size, 1);
+  assert.equal(w.storage.get('ghostrise-previous').size, 1);
   assert.equal(w.counts().puts, 0);
 });
 
@@ -108,11 +108,11 @@ test('a deploy that changes the build label during download is not installed', a
 
 test('a quota failure waits for all cache writes, then removes the failed new cache', async () => {
   const w = worker({ failedPut: 'js/audio.js' });
-  w.storage.set('skyflick-previous', new Map([['old', new Response('old')]]));
+  w.storage.set('ghostrise-previous', new Map([['old', new Response('old')]]));
   await assert.rejects(w.lifecycle('install'), /storage is full/);
   assert.equal(w.counts().settledPuts, files.length);
   assert.equal(w.storage.has(cacheName), false);
-  assert.equal(w.storage.get('skyflick-previous').size, 1);
+  assert.equal(w.storage.get('ghostrise-previous').size, 1);
 });
 
 test('a complete cache already used by the same build is never overwritten', async () => {
@@ -138,7 +138,7 @@ test('cached booth and challenge requests use only the installed build without a
   assert.equal(w.counts().fetches, calls);
   assert.equal(w.fetch(scope + 'api/scores?day=2026-12-14'), undefined);
   assert.equal(w.fetch(scope + 'js/game.js', 'POST'), undefined);
-  assert.equal(w.fetch('https://other.test/skyflick/js/game.js'), undefined);
+  assert.equal(w.fetch('https://other.test/ghostrise/js/game.js'), undefined);
   assert.equal(w.fetch(scope + 'media/hero.png'), undefined);
 });
 
@@ -147,7 +147,7 @@ test('a missing asset fails closed and reports incomplete offline setup, even if
   await w.lifecycle('install');
   const url = scope + 'css/style.css';
   w.storage.get(cacheName).delete(url);
-  w.storage.set('skyflick-other', new Map([[url, new Response('wrong version')]]));
+  w.storage.set('ghostrise-other', new Map([[url, new Response('wrong version')]]));
   const response = await w.fetch(url);
   assert.equal(response.type, 'error');
   assert.equal((await w.status()).ready, false);
@@ -156,11 +156,11 @@ test('a missing asset fails closed and reports incomplete offline setup, even if
 test('activation removes obsolete game caches and keeps unrelated site caches', async () => {
   const w = worker();
   await w.lifecycle('install');
-  w.storage.set('skyflick-previous', new Map());
+  w.storage.set('ghostrise-previous', new Map());
   w.storage.set('another-app', new Map());
   await w.lifecycle('activate');
   assert.ok(w.storage.has(cacheName));
-  assert.equal(w.storage.has('skyflick-previous'), false);
+  assert.equal(w.storage.has('ghostrise-previous'), false);
   assert.ok(w.storage.has('another-app'));
   assert.equal(w.counts().claims, 1);
 });

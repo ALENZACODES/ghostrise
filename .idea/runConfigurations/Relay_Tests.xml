@@ -1,7 +1,7 @@
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="Relay Tests" type="Application" factoryName="Application">
-    <option name="MAIN_CLASS_NAME" value="dev.skyflick.relay.RelayTest" />
-    <module name="skyflick" />
+    <option name="MAIN_CLASS_NAME" value="dev.ghostrise.relay.RelayTest" />
+    <module name="ghostrise" />
     <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/server" />
     <method v="2">
       <option name="Make" enabled="true" />

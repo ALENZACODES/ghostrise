@@ -1,4 +1,4 @@
-package dev.skyflick.relay;
+package dev.ghostrise.relay;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -30,7 +30,7 @@ public final class RelayTest {
     private static int failed;
 
     public static void main(String[] args) throws Exception {
-        Path dir = Files.createTempDirectory("skyflick-test");
+        Path dir = Files.createTempDirectory("ghostrise-test");
         Files.writeString(dir.resolve("index.html"), "<!doctype html><html><head><title>t</title></head><body><h1>ok</h1></body></html>");
         Files.createDirectories(dir.resolve("js"));
         Files.writeString(dir.resolve("js/game.js"), "// game");
@@ -40,7 +40,7 @@ public final class RelayTest {
         Files.writeString(dir.resolve("qodana.yaml"), "version: 1");
         Files.writeString(dir.resolve("README.md"), "# readme");
         Files.createDirectories(dir.resolve("server"));
-        Files.writeString(dir.resolve("server/skyflick-scores.jsonl"), "{}");
+        Files.writeString(dir.resolve("server/ghostrise-scores.jsonl"), "{}");
         Files.writeString(dir.resolve("js/.hidden"), "secret");
 
         jsonRoundTrip();
@@ -346,7 +346,7 @@ public final class RelayTest {
                     && send(c, HttpRequest.newBuilder(URI.create(base + "/api/health"))).headers().firstValue("Access-Control-Allow-Origin").isEmpty());
             check("blocks path traversal", status(c, base + "/..%2f..%2fetc%2fpasswd") == 404);
             int[] hidden = {status(c, base + "/.idea/misc.xml"), status(c, base + "/qodana.yaml"), status(c, base + "/README.md"),
-                    status(c, base + "/server/skyflick-scores.jsonl"), status(c, base + "/js/.hidden"), status(c, base + "/js/")};
+                    status(c, base + "/server/ghostrise-scores.jsonl"), status(c, base + "/js/.hidden"), status(c, base + "/js/")};
             check("serves nothing but the game's own files", java.util.Arrays.stream(hidden).allMatch(s -> s == 404));
             check("a malformed path gets an answer, not a dropped connection", status(c, base + "/%00") == 400);
 

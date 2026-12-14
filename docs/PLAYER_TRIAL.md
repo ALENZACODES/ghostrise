@@ -1,6 +1,6 @@
-# SKYFLICK player trial
+# GHOSTRISE player trial
 
-**Status: blank protocol. No player results are recorded here.** This sheet is prepared for build 2026.12.14-8 and the `sky-v2` rules. Use it with people on the intended booth hardware. The README keeps earlier scripted results labeled by build; they are not observations of players using this version.
+**Status: blank protocol. No player results are recorded here.** This sheet is prepared for build 2026.12.14-9 and the `sky-v2` rules. Use it with people on the intended booth hardware. The README keeps earlier scripted results labeled by build; they are not observations of players using this version.
 
 ## What to find out
 

@@ -1,22 +1,26 @@
-<p align="center"><img src="media/hero.png" alt="SKYFLICK title screen: Nim the pilot, a happy cloud, a storm cloud and a gold comet over a neon sunset" width="100%"></p>
+<p align="center"><img src="media/hero.png" alt="GHOSTRISE title screen: Nim the pilot, a happy cloud, a storm cloud and a gold comet over a neon sunset" width="100%"></p>
 
-# SKYFLICK
+# GHOSTRISE
+
+**Race the ghosts. Help the whole crowd climb.**
 
 **A 45-second flick drill for fans in the Cloud9 booth line.** Pop happy clouds, grab gold comets and avoid storms. Every fan flies the same sky that day and races the ghosts of the pilots who flew it before them. Saved points also contribute to the climb, one shared altitude that includes scores outside the top ten. A second screen shows the chase and the climb to the people waiting.
 
 | Try it | Link |
 | --- | --- |
-| Game | https://alenza.dev/skyflick/ |
-| Booth mode | https://alenza.dev/skyflick/?booth |
-| Second screen | https://alenza.dev/skyflick/board.html |
+| Game | https://alenza.dev/ghostrise/ |
+| Booth mode | https://alenza.dev/ghostrise/?booth |
+| Second screen | https://alenza.dev/ghostrise/board.html |
 | Demo video | https://youtu.be/Ix0ms0KJeWA |
 | Event setup | [BOOTH.md](BOOTH.md) |
 
-Built for Category 3 (Event Mini Game) of the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026. This checkout is build **2026.12.14-8**, using the `sky-v2` course rules. Check the build shown on the booth title screen when comparing the hosted game with this checkout.
+Built for Category 3 (Event Mini Game) of the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026. This checkout is build **2026.12.14-9**, using the `sky-v2` course rules. Check the build shown on the booth title screen when comparing the hosted game with this checkout.
 
-<p align="center"><img src="media/skyflick.gif" alt="A scripted run showing the three phases, initials entry and results" width="80%"></p>
+GHOSTRISE was called SKYFLICK until build 2026.12.14-9. That build changes the name and the address only: old https://alenza.dev/skyflick/ links, challenge links and printed codes forward to https://alenza.dev/ghostrise/ with their sky and ghost intact, and the course rules, link format and saved scores stay as they were. To keep scores saved in a browser, storage keys and the relay's protocol name still use the old name, and the relay also accepts the old `SKYFLICK_STAFF_KEY`, `SKYFLICK_STATION_KEY` and `skyflick-scores.jsonl`.
 
-The picture and animation were rendered from build 2026.12.14-7 by `tools/make_media.py` with a scripted player named BOT. They document that build and remain demonstrations, not player-test evidence.
+<p align="center"><img src="media/ghostrise.gif" alt="A scripted run showing the three phases, initials entry and results" width="80%"></p>
+
+The picture and animation were rendered from build 2026.12.14-9 by `tools/make_media.py` with a scripted player named BOT. They are demonstrations, not player-test evidence.
 
 ## How to play
 
@@ -154,12 +158,12 @@ For a Java 21 server that also collects scores:
 ```sh
 mkdir -p out/main
 javac --release 21 -d out/main $(find server/src -name '*.java')
-java -cp out/main dev.skyflick.relay.Relay --port 8090 --web . --data skyflick-scores.jsonl
+java -cp out/main dev.ghostrise.relay.Relay --port 8090 --web . --data ghostrise-scores.jsonl
 ```
 
-These compile commands use a Unix shell. The committed IntelliJ IDEA run configurations provide another route. Event staff can use the prepared booth kit: `bash tools/build_kit.sh` builds `dist/skyflick-booth.zip`, including launchers for Windows, macOS and Linux. The kit needs Java 21 at the venue. The tagged-release workflow is configured to attach it to a release.
+These compile commands use a Unix shell. The committed IntelliJ IDEA run configurations provide another route. Event staff can use the prepared booth kit: `bash tools/build_kit.sh` builds `dist/ghostrise-booth.zip`, including launchers for Windows, macOS and Linux. The kit needs Java 21 at the venue. The tagged-release workflow is configured to attach it to a release.
 
-The relay prints the play, big-screen and staff links. `SKYFLICK_STATION_KEY` restricts score posting to clients given the station key. `SKYFLICK_STAFF_KEY` enables removals and day resets. Use a booth-controlled network and matching play stations for a competition. The station key controls posting access; submitted scores are still calculated by the client.
+The relay prints the play, big-screen and staff links. `GHOSTRISE_STATION_KEY` restricts score posting to clients given the station key. `GHOSTRISE_STAFF_KEY` enables removals and day resets. Use a booth-controlled network and matching play stations for a competition. The station key controls posting access; submitted scores are still calculated by the client.
 
 Links that change a station: `?booth` (booth mode), `&mute` (no sound), `&sky=NAME` (a named sky instead of today's, the same on every station and on the board link), `&noqr` (no take-home code). A recorded challenge link includes `sky`, `rules` and `ghost`; booth mode ignores the ghost. Keep the same sky on every station and board participating in a round.
 
@@ -198,7 +202,7 @@ The relay validates score fields, filters initials, recognizes retries, limits r
 
 | Tool | What is evidenced |
 | --- | --- |
-| IntelliJ IDEA | The committed `.idea/` files and `skyflick.iml` define Java 21 source and test roots, code style, the Booth inspection profile and the Booth Relay, Relay Tests and Game (local) run configurations. |
+| IntelliJ IDEA | The committed `.idea/` files and `ghostrise.iml` define Java 21 source and test roots, code style, the Booth inspection profile and the Booth Relay, Relay Tests and Game (local) run configurations. |
 | Qodana Community for JVM | The recorded baseline runs used IntelliJ inspections on the Java relay. The history reports three findings in run 1, zero in run 2, one ignored-write-result finding in run 3, zero in run 4, zero in run 5, zero in run 6 and zero in run 7 on build 2026.12.14-6. Those findings prompted work on stalled-board reporting, shutdown and score writes. [The run history](docs/qodana/README.md) identifies the commands and tool versions. |
 
 Run 7 inspected the Java relay in build 2026.12.14-6, which changed the relay's score format, with the strict settings in `qodana.yaml` and reported 0 problems. Builds 2026.12.14-7 and 2026.12.14-8 change no Java source, so run 7 is still the scan of the relay in this checkout. The Qodana workflow skips with a notice while no project token is set. Those JVM inspections do not analyse the JavaScript game.
@@ -207,19 +211,31 @@ Run 7 inspected the Java relay in build 2026.12.14-6, which changed the relay's 
 
 Run the Node suite with `node --test`. It covers the rules, the sky, pace and race places, the flight report, the climb, returning initials, the code encoder (read back by a small reader written for the test), the turn log and day report, the game's control flow, the leaderboard screen's logic, the store and the offline worker.
 
-One of those tests is a booth day on a stepped clock. The bot that `tools/soak.py` drives in a real browser plays in Node instead: it taps and walks away, leaves the initials screen alone, double-clicks SAVE SCORE and lets the results time out. The test fails on any fault, on initials or a result left for the next fan, on a played flight missing from the board and on a turn missing from the log. It runs one simulated hour by default and a full day with `SKYFLICK_DAY_HOURS=8 node --test test/game.test.mjs`. Drawing and sound are replaced by doubles there, so it checks the loop's state from one fan to the next. It says nothing about frame rate or memory in a browser; the soak does that.
+One of those tests is a booth day on a stepped clock. The bot that `tools/soak.py` drives in a real browser plays in Node instead: it taps and walks away, leaves the initials screen alone, double-clicks SAVE SCORE and lets the results time out. The test fails on any fault, on initials or a result left for the next fan, on a played flight missing from the board and on a turn missing from the log. It runs one simulated hour by default and a full day with `GHOSTRISE_DAY_HOURS=8 node --test test/game.test.mjs`. Drawing and sound are replaced by doubles there, so it checks the loop's state from one fan to the next. It says nothing about frame rate or memory in a browser; the soak does that.
 
-The relay uses plain Java tests: compile `server/src` and `server/test` with `javac`, then run `java -cp out/main:out/test dev.skyflick.relay.RelayTest` (the Relay Tests run configuration does the same). Add `--no-server` for checks that do not open a listening socket; that subset does not test HTTP or live network delivery. `tools/booth_checks.py` drives a real browser through the booth, race, climb, board and relay cases. `.github/workflows/tests.yml` is configured to run those suites on pushes and pull requests.
+The relay uses plain Java tests: compile `server/src` and `server/test` with `javac`, then run `java -cp out/main:out/test dev.ghostrise.relay.RelayTest` (the Relay Tests run configuration does the same). Add `--no-server` for checks that do not open a listening socket; that subset does not test HTTP or live network delivery. `tools/booth_checks.py` drives a real browser through the booth, race, climb, board and relay cases. `.github/workflows/tests.yml` is configured to run those suites on pushes and pull requests.
 
 Build 2026.12.14-8 fixes held-key handoffs, tie labels, the climb's change when a save removes older records, and the scope of staff counts and reports. Its regression cases cover those behaviours. It retains `sky-v2` and the unchanged Java relay.
 
 Five tests were added after those results were recorded: taps during the countdown, the booth's sound controls, Escape on the results, the staff reset shortcut on a public board, and the staff button names in the booth guide. They change no game, page, style, worker or relay file, so the build label stays 2026.12.14-8. The relay suite and the browser checks were run again with them and gave the same counts; no game file changed, so the soak was not repeated and its row below still describes this checkout.
 
+Build 2026.12.14-9 renames the game to GHOSTRISE, moves it to https://alenza.dev/ghostrise/, renames the Java package to `dev.ghostrise.relay` and lets the relay read the old key and score file names. The course rules, take-home link format and score storage are unchanged.
+
+Results for build 2026.12.14-9 (Dec 14 2026):
+
+| Build 2026.12.14-9 | Result |
+| --- | --- |
+| Node checks (`GHOSTRISE_DAY_HOURS=8 node --test`) | 202 passed, 0 failed on Node v24.22.3. The eight-hour booth day gave the same counts as build 8: 587 flights, 519 saved scores, 0 faults, median turn 49 s. |
+| Java relay checks, full suite including HTTP and live events (`javac --release 21 -Xlint:all -Werror`) | 92 passed, 0 failed. |
+| Browser booth checks (`tools/booth_checks.py` against a web server and a running relay, including the offline and relay checks) | 82 passed, 0 failed. |
+| Qodana Community for JVM (run 8, local CLI, `qodana.yaml` settings) | 0 problems, with the Java sources in the renamed package. |
+| Scripted 10-minute soak | Not repeated. The rename changes text, names and addresses, not the game loop; the build 8 soak below is the latest. |
+
 Results for build 2026.12.14-8 (Dec 14 2026):
 
 | Build 2026.12.14-8 | Result |
 | --- | --- |
-| Node checks (`SKYFLICK_DAY_HOURS=8 node --test`) | 202 passed, 0 failed on Node v24.22.3, with the five added tests. Before them, 197 passed at commit `f7132a6`. |
+| Node checks (`GHOSTRISE_DAY_HOURS=8 node --test`) | 202 passed, 0 failed on Node v24.22.3, with the five added tests. Before them, 197 passed at commit `f7132a6`. |
 | Booth day within that suite, eight simulated hours | 587 flights started, 519 saved scores, 67 walk-aways, 44 abandoned initials screens, 86 double-clicks on SAVE SCORE, 70 idle resets, 0 faults, median played turn 49 s, the same in both runs. Drawing and sound were replaced by test doubles. |
 | Java relay checks, full suite including HTTP and live events (`javac --release 21 -Xlint:all -Werror`) | 92 passed. The Java sources are unchanged since build 6. |
 | Browser booth checks (`tools/booth_checks.py` against a web server and a running relay, including the offline and relay checks) | 82 passed, 0 failed. |
@@ -233,7 +249,7 @@ Recorded results for build 2026.12.14-7, commit `1602bb7` (Dec 14 2026). That bu
 | Build 2026.12.14-7 | Result |
 | --- | --- |
 | Node checks (`node --test`), which include a one-hour booth day on a stepped clock | 183 passed. |
-| Booth day on a stepped clock, eight simulated hours (`SKYFLICK_DAY_HOURS=8`) | 587 flights started, 519 scores saved, 67 walk-aways, 44 abandoned initials screens, 86 double-clicks on SAVE SCORE, 70 idle resets, 0 faults, median turn 49 s. It runs in Node with drawing replaced by doubles, so no frame was drawn. |
+| Booth day on a stepped clock, eight simulated hours (`GHOSTRISE_DAY_HOURS=8`) | 587 flights started, 519 scores saved, 67 walk-aways, 44 abandoned initials screens, 86 double-clicks on SAVE SCORE, 70 idle resets, 0 faults, median turn 49 s. It runs in Node with drawing replaced by doubles, so no frame was drawn. |
 | Java relay checks, full suite including HTTP and live events (`javac --release 21 -Xlint:all -Werror`) | 92 passed. The Java sources are unchanged since build 6. |
 | Browser booth checks (`tools/booth_checks.py` against a web server and a running relay, including the offline and relay checks) | 82 passed, 0 failed. |
 | Qodana Community for JVM | No new run. The Java sources are unchanged, so run 7 is the latest scan. |

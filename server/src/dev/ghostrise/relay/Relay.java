@@ -1,4 +1,4 @@
-package dev.skyflick.relay;
+package dev.ghostrise.relay;
 
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
@@ -37,7 +37,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * SKYFLICK booth relay: one small Java process on the booth laptop.
+ * GHOSTRISE booth relay: one small Java process on the booth laptop.
  * <ul>
  *   <li>serves the game and the leaderboard screen to every device on the local network,</li>
  *   <li>collects scores from every play station into one shared board,</li>
@@ -46,9 +46,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * </ul>
  * No internet, no database and no dependencies: just the JDK.
  *
- * <p>Two optional keys, both read from the environment: {@code SKYFLICK_STATION_KEY} must then come
+ * <p>Two optional keys, both read from the environment: {@code GHOSTRISE_STATION_KEY} must then come
  * with every posted score (so a phone on the venue network cannot put a score on the big screen),
- * and {@code SKYFLICK_STAFF_KEY} allows removing one score or clearing a day.
+ * and {@code GHOSTRISE_STAFF_KEY} allows removing one score or clearing a day.
  */
 public final class Relay {
     private static final int MAX_BODY = 4096;
@@ -86,9 +86,11 @@ public final class Relay {
     public static void main(String[] args) throws IOException {
         int port = Integer.parseInt(arg(args, "--port", "8090"));
         Path web = Path.of(arg(args, "--web", ".."));
-        Path data = Path.of(arg(args, "--data", "skyflick-scores.jsonl"));
-        String staff = System.getenv().getOrDefault("SKYFLICK_STAFF_KEY", "");
-        String station = System.getenv().getOrDefault("SKYFLICK_STATION_KEY", "");
+        // Score files and keys from before the rename (SKYFLICK) still work.
+        boolean oldFile = !Files.exists(Path.of("ghostrise-scores.jsonl")) && Files.exists(Path.of("skyflick-scores.jsonl"));
+        Path data = Path.of(arg(args, "--data", oldFile ? "skyflick-scores.jsonl" : "ghostrise-scores.jsonl"));
+        String staff = env("GHOSTRISE_STAFF_KEY", "SKYFLICK_STAFF_KEY");
+        String station = env("GHOSTRISE_STATION_KEY", "SKYFLICK_STATION_KEY");
         ScoreBook book = new ScoreBook(data);
         Relay relay = new Relay(book, web, staff, station);
         relay.start(port);
@@ -115,7 +117,7 @@ public final class Relay {
     /** What staff see when the relay starts: the exact links to open on each machine. */
     String banner(Path data, List<String> addresses) {
         String key = stationKey.isEmpty() ? "" : "&key=" + URLEncoder.encode(stationKey, StandardCharsets.UTF_8);
-        StringBuilder b = new StringBuilder("SKYFLICK booth relay is running. " + book.size() + " scores loaded.\n\n");
+        StringBuilder b = new StringBuilder("GHOSTRISE booth relay is running. " + book.size() + " scores loaded.\n\n");
         b.append("  On this laptop    http://localhost:").append(port()).append("/?booth").append(key).append('\n');
         if (addresses.isEmpty()) {
             b.append("  No local network found. Connect this laptop to the booth network and start again\n");
@@ -127,8 +129,8 @@ public final class Relay {
             b.append("  Staff screen      http://").append(a).append(':').append(port()).append("/board.html?staff\n");
         }
         b.append("\n  Scores file       ").append(data.toAbsolutePath()).append('\n');
-        b.append("  Station key       ").append(stationKey.isEmpty() ? "off (set SKYFLICK_STATION_KEY so only your stations can post scores)" : "on").append('\n');
-        b.append("  Staff key         ").append(staffKey.isEmpty() ? "off (set SKYFLICK_STAFF_KEY to remove scores from the staff screen)" : "on").append('\n');
+        b.append("  Station key       ").append(stationKey.isEmpty() ? "off (set GHOSTRISE_STATION_KEY so only your stations can post scores)" : "on").append('\n');
+        b.append("  Staff key         ").append(staffKey.isEmpty() ? "off (set GHOSTRISE_STAFF_KEY to remove scores from the staff screen)" : "on").append('\n');
         b.append("\nLeave this window open. Ctrl+C stops the relay; the scores stay in the file.\n");
         return b.toString();
     }
@@ -453,5 +455,10 @@ public final class Relay {
         @Serial
         private static final long serialVersionUID = 1L;
     }
-}
 
+    private static String env(String name, String oldName) {
+        String v = System.getenv(name);
+        if (v == null || v.isEmpty()) v = System.getenv(oldName);
+        return v == null ? "" : v;
+    }
+}

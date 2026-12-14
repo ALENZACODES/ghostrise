@@ -199,7 +199,7 @@ test('day report: plain text with the turns, the scores, returning initials and 
     turnCap: Turns.cap, scoreCap: Store.cap
   });
   const lines = text.split('\r\n');
-  assert.equal(lines[0], 'SKYFLICK day report');
+  assert.equal(lines[0], 'GHOSTRISE day report');
   assert.equal(lines[1], 'Day ' + today() + ', sky FINALS, rules sky-v2, build test-build.');
   assert.match(lines[2], /^Written at 11:45 from one browser/);
   for (const line of [

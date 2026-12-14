@@ -1,4 +1,4 @@
-"""Renders media/hero.png and media/skyflick.gif from the game itself.
+"""Renders media/hero.png and media/ghostrise.gif from the game itself.
 
 Needs Python 3, `pip install playwright pillow`, Chrome and ffmpeg.
 Serve the repo first, for example:   python3 -m http.server 8000 --bind 127.0.0.1
@@ -19,7 +19,7 @@ from playwright.sync_api import sync_playwright
 BASE = sys.argv[1].rstrip('/')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHROME = os.environ.get('CHROME') or next((c for c in ('/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser') if os.path.exists(c)), None)
-STEP = "(n) => { for (let i = 0; i < n; i++) window.__step(1 / 60); const k = window.__skyflick; return { state: k.state, t: k.g ? k.g.t : null }; }"
+STEP = "(n) => { for (let i = 0; i < n; i++) window.__step(1 / 60); const k = window.__ghostrise; return { state: k.state, t: k.g ? k.g.t : null }; }"
 
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox']) if CHROME else p.chromium.launch(channel='chrome')
@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for i, data in enumerate(frames):
         with open(os.path.join(tmp, f'f{i:04d}.jpg'), 'wb') as f:
             f.write(data)
-    out = os.path.join(ROOT, 'media', 'skyflick.gif')
+    out = os.path.join(ROOT, 'media', 'ghostrise.gif')
     look = 'scale=800:450:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle'
     subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-framerate', '10', '-i', os.path.join(tmp, 'f%04d.jpg'), '-filter_complex', look, out], check=True)
     print(len(frames), 'frames,', round(os.path.getsize(out) / 1048576, 2), 'MB')

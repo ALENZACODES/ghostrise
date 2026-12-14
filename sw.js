@@ -3,7 +3,7 @@
 import { BUILD } from './js/build.js';
 
 const VERSION = BUILD;
-const CACHE = 'skyflick-' + VERSION;
+const CACHE = 'ghostrise-' + VERSION;
 const FILES = ['./', 'index.html', 'board.html', 'css/style.css', 'js/game.js', 'js/art.js', 'js/audio.js', 'js/store.js', 'js/board.js', 'js/rules.js', 'js/turns.js', 'js/qr.js', 'js/build.js', 'icon.svg', 'manifest.webmanifest'];
 const TIMEOUT_MS = 10000;
 const urls = FILES.map(path => new URL(path, self.registration.scope).href);
@@ -50,7 +50,7 @@ self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     // An update reaches this point after the old worker's controlled windows have closed.
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key.startsWith('skyflick-') && key !== CACHE).map(key => caches.delete(key)));
+    await Promise.all(keys.filter(key => key.startsWith('ghostrise-') && key !== CACHE).map(key => caches.delete(key)));
     await self.clients.claim();
   })());
 });
@@ -67,7 +67,7 @@ self.addEventListener('fetch', event => {
 });
 
 self.addEventListener('message', event => {
-  if (!event.data || event.data.type !== 'skyflick-cache-status' || !event.ports[0]) return;
+  if (!event.data || event.data.type !== 'ghostrise-cache-status' || !event.ports[0]) return;
   event.waitUntil((async () => {
     let ready = false;
     try {

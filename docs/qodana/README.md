@@ -16,9 +16,9 @@ qodana scan --linter qodana-jvm-community --within-docker=false -i . --print-pro
 
 | Inspection | File | Line | Message |
 | --- | --- | --- | --- |
-| IgnoreResultOfCall | server/src/dev/skyflick/relay/Relay.java | 145 | Result of 'BlockingQueue.offer()' is ignored |
-| InfiniteLoopStatement | server/src/dev/skyflick/relay/Relay.java | 150 | 'while' statement cannot complete without throwing an exception |
-| MissingSerialAnnotation | server/src/dev/skyflick/relay/Relay.java | 243 | 'serialVersionUID' can be annotated with '@Serial' annotation |
+| IgnoreResultOfCall | server/src/dev/ghostrise/relay/Relay.java | 145 | Result of 'BlockingQueue.offer()' is ignored |
+| InfiniteLoopStatement | server/src/dev/ghostrise/relay/Relay.java | 150 | 'while' statement cannot complete without throwing an exception |
+| MissingSerialAnnotation | server/src/dev/ghostrise/relay/Relay.java | 243 | 'serialVersionUID' can be annotated with '@Serial' annotation |
 
 ## Run 2 (same day, after the first fixes): 0 problems
 
@@ -42,7 +42,7 @@ The relay has grown since run 2 (station and staff keys, removing one score, for
 
 | Inspection | File | Line | Message |
 | --- | --- | --- | --- |
-| IgnoreResultOfCall | server/src/dev/skyflick/relay/ScoreBook.java | 75 | Result of 'FileChannel.write()' is ignored |
+| IgnoreResultOfCall | server/src/dev/ghostrise/relay/ScoreBook.java | 75 | Result of 'FileChannel.write()' is ignored |
 
 The loop already continued while the buffer had bytes remaining, so ordinary partial writes were retried. The baseline fix also added up the returned byte counts and compared the total with the original length. That addressed the inspection finding, but the counter was not an independent durability check: a completed buffer already accounts for those bytes. It did not establish recovery from a failed append, a write that makes no progress, or a failed staff-removal save.
 

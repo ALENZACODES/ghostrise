@@ -148,7 +148,7 @@ export function dayReport({ day, sky, rules, build, now = Date.now(), turns, fli
   const hour = h => String(h).padStart(2, '0') + ':00';
   const signed = v => (v > 0 ? '+' : '') + n(v);
   const out = [
-    'SKYFLICK day report',
+    'GHOSTRISE day report',
     'Day ' + day + ', sky ' + sky + ', rules ' + rules + ', build ' + build + '.',
     'Written at ' + clock(now) + ' from one browser: the turn log of the play window in this profile and the scores this screen holds.',
     '',

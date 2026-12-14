@@ -90,7 +90,7 @@ function game({ search = '?booth', seed = 19, board = [], quiet = false, boardSt
   sandbox.window = sandbox;
   vm.runInNewContext(source, sandbox, { filename: 'js/game.js' });
   turns.ns = logName; // soak mode names its own log; each game here still keeps a separate one
-  const k = sandbox.__skyflick;
+  const k = sandbox.__ghostrise;
   function tick(ms) {
     now += ms;
     assert.equal(typeof frame, 'function', 'the game keeps its animation loop alive');
@@ -945,9 +945,9 @@ test('outside booth mode a flight has no climb line, and a slower return is said
 // counts a fault whenever the booth does anything else. Here the clock is stepped and drawing is
 // replaced by doubles, so hours of booth time pass in seconds. It checks the loop's state from
 // one fan to the next over a whole day; it says nothing about frame rate or memory in a browser.
-// SKYFLICK_DAY_HOURS sets the length (default 1; 8 is a full booth day and takes under a minute).
+// GHOSTRISE_DAY_HOURS sets the length (default 1; 8 is a full booth day and takes under a minute).
 test('a simulated booth day: turn after turn with no fault and nothing left behind', t => {
-  const hours = Number(process.env.SKYFLICK_DAY_HOURS) || 1;
+  const hours = Number(process.env.GHOSTRISE_DAY_HOURS) || 1;
   const g = game({ search: '?booth&soak', seed: 2026, quiet: true });
   const step = 33; // whole milliseconds, as a browser's Date.now() gives them: the turn log refuses anything else
   for (let ms = 0; ms < hours * 3600000; ms += step) g.tick(step);

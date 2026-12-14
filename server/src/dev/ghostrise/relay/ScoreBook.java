@@ -1,4 +1,4 @@
-package dev.skyflick.relay;
+package dev.ghostrise.relay;
 
 import java.io.BufferedReader;
 import java.io.IOException;

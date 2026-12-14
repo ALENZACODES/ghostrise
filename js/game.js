@@ -706,7 +706,7 @@ function drawAttract() {
   A.comet(ctx, ((realT * 0.25) % 1.4 - 0.2) * W, H * 0.12, 22 * s, realT, 1, 0.05);
   A.nim(ctx, W / 2, H * 0.62, 70 * s, realT, 'idle');
   const pulse = 1 + Math.sin(realT * 3) * 0.03;
-  A.text(ctx, 'SKYFLICK', W / 2, H * 0.2, A.fit(ctx, 'SKYFLICK', 120 * s, W - 40) * pulse, C.white, 'center', C.pink);
+  A.text(ctx, 'GHOSTRISE', W / 2, H * 0.2, A.fit(ctx, 'GHOSTRISE', 120 * s, W - 40) * pulse, C.white, 'center', C.pink);
   const tag = SKY ? '45 SECONDS. ONE SHARED SKY: ' + SKY + '.' : '45 SECONDS. A SHARED SKY. YOUR OWN PACE.';
   A.text(ctx, tag, W / 2, H * 0.2 + 72 * s, A.fit(ctx, tag, 22 * s, W - 24), C.gold);
   const invite = raceInvite();
@@ -720,7 +720,7 @@ function drawAttract() {
   const bw = Math.min(380, W - 40);
   drawBoard(W / 2 - bw / 2, H * 0.78, bw, Math.max(1, Math.min(3, Math.floor((H * 0.2 - 30) / 32))), "THIS SKY'S TOP PILOTS");
   cornerButtons();
-  if (!BOOTH && W > 640) btn('LEADERBOARD SCREEN', 12, 12, 220, 44, () => window.open('board.html' + (SKY ? '?sky=' + SKY : ''), 'skyflick-board'));
+  if (!BOOTH && W > 640) btn('LEADERBOARD SCREEN', 12, 12, 220, 44, () => window.open('board.html' + (SKY ? '?sky=' + SKY : ''), 'ghostrise-board'));
   if (BOOTH) drawStaffLine();
 }
 
@@ -950,7 +950,7 @@ function drawResults() {
 function saveLocalScores() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([Store.csv(null)], { type: 'text/csv' }));
-  a.download = 'skyflick-recovery-' + today() + '.csv'; a.click();
+  a.download = 'ghostrise-recovery-' + today() + '.csv'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
@@ -969,7 +969,7 @@ function shareCard() {
   A.nim(x, 540, 640, 110, realT, 'cheer');
   A.puff(x, 190, 560, 70, realT, undefined, 3);
   A.comet(x, 880, 500, 48, realT, -1, 0.1);
-  A.text(x, 'SKYFLICK', 540, 150, 130, C.white, 'center', C.pink);
+  A.text(x, 'GHOSTRISE', 540, 150, 130, C.white, 'center', C.pink);
   A.text(x, num(r.score), 540, 320, 150, C.gold, 'center', C.gold);
   const rank = Store.rankOf(r);
   A.text(x, R.titleFor(r.score).toUpperCase() + (rank ? '  /  LOCAL #' + rank : ''), 540, 430, 40, C.mint);
@@ -977,8 +977,8 @@ function shareCard() {
   A.text(x, r.acc + '% ACCURACY   ' + (r.rt || '-') + ' MS FLICK   x' + r.combo + ' COMBO', 540, 900, 34, C.white);
   A.text(x, coded ? 'Scan to race ' + r.name + ' on the same sky.' : 'Think you can beat ' + r.name + '?', 540, 970, 30, C.sky);
   c.toBlob(b => {
-    const f = new File([b], 'skyflick-' + r.score + '.png', { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: 'SKYFLICK', text: 'I scored ' + r.score + ' in SKYFLICK' }).catch(() => {});
+    const f = new File([b], 'ghostrise-' + r.score + '.png', { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: 'GHOSTRISE', text: 'I scored ' + r.score + ' in GHOSTRISE' }).catch(() => {});
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast = { txt: 'Card saved', t: 2 }; }
   }, 'image/png');
 }
@@ -1159,7 +1159,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 if (!CAPTURE) requestAnimationFrame(frame);
-window.__skyflick = {
+window.__ghostrise = {
   get state() { return state; }, get g() { return g; }, get stateT() { return stateT; },
   get initials() { return initials.join(''); }, get lastEntry() { return lastEntry; },
   get buttons() { return buttons.map(b => ({ label: b.label, x: b.x, y: b.y, w: b.w, h: b.h })); },
@@ -1181,7 +1181,7 @@ if ('serviceWorker' in navigator && window.isSecureContext && !SOAK && !CAPTURE)
           const done = data => { clearTimeout(timer); channel.port1.close(); resolve(data); };
           const timer = setTimeout(() => done(null), 1500);
           channel.port1.onmessage = event => done(event.data);
-          reg.active.postMessage({ type: 'skyflick-cache-status' }, [channel.port2]);
+          reg.active.postMessage({ type: 'ghostrise-cache-status' }, [channel.port2]);
         });
         offlineState = result && result.build === BUILD && result.ready ? 'offline cache ready' : 'offline cache unavailable: reopen online';
       } catch (e) { offlineState = 'offline cache unavailable'; }

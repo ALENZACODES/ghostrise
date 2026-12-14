@@ -4,7 +4,7 @@ Needs Python 3, `pip install playwright` and Chrome (set CHROME to its path if i
 Serve the repo first, for example:   python3 -m http.server 8000 --bind 127.0.0.1
 Then:                                python3 tools/booth_checks.py http://127.0.0.1:8000
 Optional second argument: the address of a running booth relay (http://127.0.0.1:8090) to also
-check a relay-fed leaderboard screen and a station that loses the relay. Set SKYFLICK_STAFF_KEY to
+check a relay-fed leaderboard screen and a station that loses the relay. Set GHOSTRISE_STAFF_KEY to
 the relay's staff key to include the checks that remove scores (they clear that relay's day).
 
 The game is driven with a stepped clock, so a 45-second run takes well under a minute and every
@@ -26,7 +26,7 @@ CHROME = os.environ.get('CHROME')
 W, H = 1280, 720
 results = []
 
-STATE = """() => { const k = window.__skyflick, g = k.g; return { state: k.state, stateT: k.stateT, initials: k.initials,
+STATE = """() => { const k = window.__ghostrise, g = k.g; return { state: k.state, stateT: k.stateT, initials: k.initials,
   last: k.lastEntry ? { name: k.lastEntry.name, score: k.lastEntry.score, rt: k.lastEntry.rt, bestRt: k.lastEntry.bestRt, pace: k.lastEntry.pace || '', sky: k.lastEntry.sky, rules: k.lastEntry.rules } : null,
   saved: k.Store.all().length, buttons: k.buttons, sky: k.sky, link: k.link, race: k.race, report: k.report,
   climb: k.climb ? { gain: k.climb.gain, broke: k.climb.broke, total: k.climb.to.total } : null, since: k.since,
@@ -314,7 +314,7 @@ def handoff_and_clock_checks(g):
     ok('an initials timeout uses elapsed time across a frame stall', g.st()['state'] == 'attract' and g.st()['saved'] == saved + 1)
     want = ['saved', 'untouched', 'no-hits', 'unnamed', 'saved', 'saved', 'untouched', 'hidden', 'unnamed']
     ok('the turn log holds every turn of this session with its outcome', g.st()['turns'] == want, g.st()['turns'])
-    log = g.page.evaluate("() => { const t = window.__skyflick.Turns; return { sum: t.summary(), csv: t.csv().split('\\r\\n').length, text: localStorage.getItem(t.key()) }; }")
+    log = g.page.evaluate("() => { const t = window.__ghostrise.Turns; return { sum: t.summary(), csv: t.csv().split('\\r\\n').length, text: localStorage.getItem(t.key()) }; }")
     ok('the turn log counts played turns, times them and stores no initials',
        log['sum']['started'] == 9 and log['sum']['played'] == 5 and log['sum']['medianReady'] > 10000 and log['csv'] == 10 and 'SKY' not in log['text'], log['sum'])
 
@@ -338,7 +338,7 @@ def board_checks(b):
     pg = ctx.new_page()
     pg.goto(BASE + '/index.html')
     pg.wait_for_timeout(500)
-    pg.evaluate("""() => { const k = window.__skyflick, S = k.Store, course = k.Relay.context();
+    pg.evaluate("""() => { const k = window.__ghostrise, S = k.Store, course = k.Relay.context();
       for (let i = 0; i < 12; i++) S.add({ ...course, name: 'T' + String(i).padStart(2, '0'), score: 60000 - i * 3100, acc: 90, rt: 400, bestRt: 250, combo: 20, storms: 0, hits: 90, shots: 100 });
       S.add({ ...course, sky: 'OTHER-SKY', name: 'ALT', score: 99000, acc: 90, rt: 400, bestRt: 250, combo: 20, storms: 0 });
       S.add({ name: 'OLD', score: 98000, acc: 90, rt: 400, bestRt: 250, combo: 20, storms: 0 }); }""")
@@ -370,7 +370,7 @@ def board_checks(b):
     pg.bring_to_front()
     pg.mouse.click(960, 460)
     pg.wait_for_timeout(3600)  # countdown plus a second of play, in real time
-    t = pg.evaluate("() => window.__skyflick.g.targets.filter(o => o.kind === 'puff')[0]")
+    t = pg.evaluate("() => window.__ghostrise.g.targets.filter(o => o.kind === 'puff')[0]")
     if t:
         pg.mouse.click(t['x'], t['y'])
     pg.wait_for_timeout(500)
@@ -424,7 +424,7 @@ def offline_checks(b):
     pg.goto(BASE + '/index.html?booth')
     ready = pg.evaluate("""async () => { if (!('serviceWorker' in navigator) || !isSecureContext) return 'unsupported';
       const reg = await navigator.serviceWorker.ready; for (let i = 0; i < 50 && !navigator.serviceWorker.controller; i++) await new Promise(r => setTimeout(r, 100));
-      return { scope: reg.scope, script: reg.active && reg.active.scriptURL, build: window.__skyflick.BUILD, controlled: !!navigator.serviceWorker.controller }; }""")
+      return { scope: reg.scope, script: reg.active && reg.active.scriptURL, build: window.__ghostrise.BUILD, controlled: !!navigator.serviceWorker.controller }; }""")
     if ready == 'unsupported':
         print('SKIP offline checks: this address is not a secure context (use localhost or 127.0.0.1)')
         ctx.close()
@@ -433,7 +433,7 @@ def offline_checks(b):
     ctx.set_offline(True)
     pg.reload()
     pg.wait_for_timeout(600)
-    ok('with the network gone, a reloaded station still starts', pg.evaluate("() => !!window.__skyflick && window.__skyflick.state") == 'attract')
+    ok('with the network gone, a reloaded station still starts', pg.evaluate("() => !!window.__ghostrise && window.__ghostrise.state") == 'attract')
     bd = ctx.new_page()
     bd.goto(BASE + '/board.html')
     bd.wait_for_timeout(400)
@@ -447,7 +447,7 @@ def phone_checks(b):
     pg.goto(BASE + '/index.html?capture')
     pg.wait_for_timeout(300)
     pg.evaluate("() => { window.__go(); for (let i = 0; i < 60 * 9; i++) window.__step(1 / 60); }")
-    m = pg.evaluate("""() => { const k = window.__skyflick; const c = document.createElement('canvas').getContext('2d'); c.font = '900 30px "Arial Black", "Segoe UI Black", "Helvetica Neue", system-ui, sans-serif';
+    m = pg.evaluate("""() => { const k = window.__ghostrise; const c = document.createElement('canvas').getContext('2d'); c.font = '900 30px "Arial Black", "Segoe UI Black", "Helvetica Neue", system-ui, sans-serif';
       return { buttons: k.buttons.map(b => b.label), scoreRight: 12 + c.measureText('148,891').width, multLeft: innerWidth - 12 - c.measureText('x3.5').width }; }""")
     ok('phone: nothing sits on top of the timer during a run', not m['buttons'], m['buttons'])
     ok('phone: score and multiplier do not collide', m['scoreRight'] + 8 < m['multLeft'], m)
@@ -466,7 +466,7 @@ def relay_checks(b):
     rid = 'chk' + format(int(time.time() * 1000), 'x')[-8:]
     body = json.dumps({**course, 'id': rid, 'name': 'TST', 'score': 4321, 'acc': 90, 'rt': 400, 'bestRt': 250, 'combo': 12, 'storms': 0, 'ts': int(time.time() * 1000)}).encode()
     req = urllib.request.Request(RELAY + '/api/scores', data=body, method='POST')
-    key = os.environ.get('SKYFLICK_STATION_KEY')
+    key = os.environ.get('GHOSTRISE_STATION_KEY')
     if key:
         req.add_header('X-Station-Key', key)
     urllib.request.urlopen(req).read()
@@ -476,22 +476,22 @@ def relay_checks(b):
     station = ctx.new_page()
     station.goto(RELAY + '/index.html?booth&key=test-key-123')
     station.wait_for_timeout(1500)
-    s = station.evaluate("() => ({ expected: window.__skyflick.Relay.expected, on: window.__skyflick.Relay.on, url: location.search, stored: localStorage.getItem('skyflick.v1.stationKey') })")
+    s = station.evaluate("() => ({ expected: window.__ghostrise.Relay.expected, on: window.__ghostrise.Relay.on, url: location.search, stored: localStorage.getItem('skyflick.v1.stationKey') })")
     ok('relay: a station finds the relay it was served by', s['expected'] and s['on'], s)
     ok('relay: the station key is kept on the machine and taken out of the address', s['stored'] == 'test-key-123' and 'key' not in s['url'] and 'booth' in s['url'], s)
 
     # the relay laptop drops off the network: the station keeps the score and sends it later
     station.route('**/api/**', lambda route: route.abort())
-    queued = station.evaluate("""async () => { const k = window.__skyflick; await k.Relay.check();
+    queued = station.evaluate("""async () => { const k = window.__ghostrise; await k.Relay.check();
       const e = k.Store.add({ ...k.Relay.context(), name: 'QUE', score: 2222, acc: 90, rt: 400, bestRt: 300, combo: 9, storms: 0, hits: 30, shots: 33 });
       await new Promise(r => setTimeout(r, 300)); return { id: e.id, on: k.Relay.on, queued: k.Relay.queued }; }""")
     ok('relay: with the relay unreachable a score waits on the station', not queued['on'] and queued['queued'] == 1, queued)
     station.unroute('**/api/**')
-    sent = station.evaluate("async () => { const k = window.__skyflick; await k.Relay.tick(); return { on: k.Relay.on, queued: k.Relay.queued }; }")
+    sent = station.evaluate("async () => { const k = window.__ghostrise; await k.Relay.tick(); return { on: k.Relay.on, queued: k.Relay.queued }; }")
     listed = urllib.request.urlopen(RELAY + '/api/scores?limit=500&day=' + day).read().decode()
     ok('relay: the waiting score is sent when the relay is back', sent['on'] and sent['queued'] == 0 and queued['id'] in listed, sent)
 
-    staff = os.environ.get('SKYFLICK_STAFF_KEY')
+    staff = os.environ.get('GHOSTRISE_STAFF_KEY')
     if staff:
         tv.wait_for_timeout(600)
         has = lambda name: name in tv.evaluate("() => [...document.querySelectorAll('#list li .n')].map(n => n.textContent)")
@@ -507,7 +507,7 @@ def relay_checks(b):
         tv.wait_for_timeout(600)
         ok('relay: clearing the day empties the big screen', tv.evaluate("() => !!document.querySelector('#list li.empty')"))
     else:
-        print('SKIP relay staff checks: set SKYFLICK_STAFF_KEY to the key the relay was started with')
+        print('SKIP relay staff checks: set GHOSTRISE_STAFF_KEY to the key the relay was started with')
     ctx.close()
 
 

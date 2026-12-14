@@ -19,4 +19,4 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/skyflick-booth.zip --title "SKYFLICK booth kit $GITHUB_REF_NAME" --notes "Unzip, then start the relay with start-booth (.bat on Windows, .command on macOS, .sh on Linux). Needs Java 21. BOOTH.md inside has the rest."
+        run: gh release create "$GITHUB_REF_NAME" dist/ghostrise-booth.zip --title "GHOSTRISE booth kit $GITHUB_REF_NAME" --notes "Unzip, then start the relay with start-booth (.bat on Windows, .command on macOS, .sh on Linux). Needs Java 21. BOOTH.md inside has the rest."

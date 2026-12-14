@@ -35,7 +35,7 @@ ap.add_argument('--out', default='')
 args = ap.parse_args()
 w, h = (int(v) for v in args.size.lower().split('x'))
 
-SUMMARY = """() => { const s = window.__soak, k = window.__skyflick; const secs = Math.max(1, (Date.now() - s.started) / 1000);
+SUMMARY = """() => { const s = window.__soak, k = window.__ghostrise; const secs = Math.max(1, (Date.now() - s.started) / 1000);
   const pct = p => { let seen = 0; const want = s.frames * p; for (let i = 0; i < s.frameMs.length; i++) { seen += s.frameMs[i]; if (seen >= want) return i; } return 100; };
   const mb = v => +(v / 1048576).toFixed(2);
   return { minutes: +(secs / 60).toFixed(1), flights: s.flights, saved: s.saved, walkaways: s.walkaways, abandoned: s.abandons, doubleClicks: s.doubleClicks, idleResets: s.idleResets,

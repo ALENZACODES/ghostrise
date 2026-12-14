@@ -66,7 +66,7 @@ export function flickStats(rts, floor = REACTION_FLOOR_MS) {
 
 // ----- initials -----
 // Three characters go on a public screen, so the usual three-letter trouble is turned into "???".
-// The same list lives in server/src/dev/skyflick/relay/Names.java; a test keeps the two identical.
+// The same list lives in server/src/dev/ghostrise/relay/Names.java; a test keeps the two identical.
 export const BLOCKED = [
   'ASS', 'BCH', 'CNT', 'COC', 'COK', 'CUK', 'CUM', 'DCK', 'DIC', 'DIK', 'DTF', 'DYK', 'FAG', 'FAP', 'FCK', 'FGT',
   'FKU', 'FUC', 'FUK', 'FUQ', 'FUX', 'GOK', 'GUK', 'HOE', 'HOR', 'JAP', 'JIZ', 'KIK', 'KKK', 'KNT', 'KYK', 'KYS',

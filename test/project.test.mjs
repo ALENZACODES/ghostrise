@@ -27,7 +27,7 @@ test('the README, the booth guide and the trial sheet describe the build in this
 test('the offline cache is named after the build and never caches relay calls', () => {
   const sw = read('sw.js');
   assert.ok(sw.includes("import { BUILD } from './js/build.js'"));
-  assert.ok(sw.includes("'skyflick-' + BUILD") || sw.includes("'skyflick-' + VERSION"));
+  assert.ok(sw.includes("'ghostrise-' + BUILD") || sw.includes("'ghostrise-' + VERSION"));
   assert.ok(sw.includes("includes('/api/')"));
   for (const page of ['js/game.js', 'js/board.js']) {
     assert.ok(read(page).includes("register('sw.js?v=' + encodeURIComponent(BUILD), { type: 'module'"));
@@ -60,7 +60,7 @@ test('the booth guide names every staff button the way the leaderboard page labe
 });
 
 test('the relay serves exactly the folders and files the game is made of', () => {
-  const java = read('server/src/dev/skyflick/relay/Relay.java');
+  const java = read('server/src/dev/ghostrise/relay/Relay.java');
   const list = name => [...java.match(new RegExp(name + ' = Set\\.of\\(([^)]*)\\)'))[1].matchAll(/"([^"]+)"/g)].map(m => m[1]).sort();
   assert.deepEqual(list('ROOT_FILES'), ['board.html', 'icon.svg', 'index.html', 'manifest.webmanifest', 'sw.js']);
   assert.deepEqual(list('WEB_DIRS'), ['css', 'js', 'media']);
