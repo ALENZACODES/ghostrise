@@ -85,3 +85,233 @@ export function cleanName(raw) {
   if (!name) return ANON;
   return BLOCKED_SET.has(canon(name)) ? ANON : name;
 }
+
+// ----- one sky for every pilot -----
+// A sky label (today's date, unless staff or a challenge link name one) decides where clouds and
+// storms appear, when storms arrive and how comets cross. Play never calls Math.random, so every
+// run on the same label meets the same sky and a board compares like with like.
+
+export function cleanSky(raw) {
+  return String(raw == null ? '' : raw).toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
+}
+
+// FNV-1a over the text, then a small generator (mulberry32). Both recipes are in the public domain.
+export function hash32(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+export function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const SPOT_TRIES = 12;
+
+// The n-th cloud (or storm) of a sky: the places it may appear, as fractions of the play field in
+// the order the game tries them, and the direction it drifts. Every n has its own numbers, so a
+// pilot who pops faster or slower still meets the same n-th cloud.
+export function skySpot(sky, kind, n) {
+  const next = seeded(hash32(sky + '|' + kind + '|' + n));
+  const tries = [];
+  for (let i = 0; i < SPOT_TRIES; i++) tries.push([next(), next()]);
+  return { tries, angle: next() * Math.PI * 2 };
+}
+
+// Seconds at which storms arrive: the first as STORM begins, then one every 0.9 to 1.5 seconds.
+export function skyStorms(sky, run = RUN_SECONDS) {
+  const next = seeded(hash32(sky + '|storm-times'));
+  const times = [];
+  for (let t = run * 2 / 3; t < run; t += 0.9 + next() * 0.6) times.push(t);
+  return times;
+}
+
+// The n-th comet: the side it enters from, its height (0 top to 1 bottom of its band) and drift.
+export function skyComet(sky, n) {
+  const next = seeded(hash32(sky + '|comet|' + n));
+  return { fromLeft: next() < 0.5, height: next(), drift: next() - 0.5 };
+}
+
+// ----- pace: a run as fifteen score samples -----
+// Every saved flight keeps its score at each fifteenth of the run. A later pilot races those
+// samples as a ghost. The samples travel as text because a score record holds only flat values
+// (the relay's parser accepts strings and numbers, not lists).
+export const PACE_POINTS = 15;
+const PACE_TEXT = new RegExp('^[0-9a-z]{1,4}(\\.[0-9a-z]{1,4}){' + (PACE_POINTS - 1) + '}$');
+const MAX_SCORE = 1000000;
+
+// Fill a run that ended early with its final score, and end exactly on that score.
+export function closePace(samples, final) {
+  const pace = samples.slice(0, PACE_POINTS);
+  while (pace.length < PACE_POINTS) pace.push(final);
+  pace[PACE_POINTS - 1] = final;
+  return pace;
+}
+
+export function packPace(pace) {
+  return pace.map(v => Math.max(0, Math.round(v)).toString(36)).join('.');
+}
+
+export function isPace(text) {
+  return typeof text === 'string' && PACE_TEXT.test(text);
+}
+
+export function unpackPace(text) {
+  return isPace(text) ? text.split('.').map(v => Math.min(MAX_SCORE, parseInt(v, 36))) : null;
+}
+
+// Score of a pace at second `t`, with straight lines between samples.
+export function paceAt(pace, t, run = RUN_SECONDS) {
+  if (!pace.length || t <= 0) return 0;
+  const pos = t * pace.length / run, i = Math.floor(pos);
+  if (i >= pace.length) return pace[pace.length - 1];
+  const before = i > 0 ? pace[i - 1] : 0;
+  return before + (pace[i] - before) * (pos - i);
+}
+
+// Share of its final score that a steady flight holds at each sample: a pilot who pops a cloud
+// every 0.75 seconds at 500 ms and takes all four comets, scored by the rules above. It stands in
+// for a flight that arrived without samples (from another station through the relay, an older
+// build, or a challenge link that carries only a score). It is a model, not a recorded run.
+export const STEADY = steadyShape();
+function steadyShape() {
+  const comets = [0.22, 0.5, 0.75, 0.9].map(part => part * RUN_SECONDS);
+  const totals = [];
+  let score = 0, combo = 0, comet = 0, t = 0.75;
+  for (let i = 1; i <= PACE_POINTS; i++) {
+    for (; t <= i * RUN_SECONDS / PACE_POINTS; t += 0.75) {
+      while (comet < comets.length && comets[comet] <= t) { combo++; score += cometPoints(combo); comet++; }
+      combo++; score += puffPoints(500, combo);
+    }
+    totals.push(score);
+  }
+  return totals.map(v => v / score);
+}
+
+export function modelPace(score) {
+  return STEADY.map(share => Math.round(share * score));
+}
+
+// A board entry as a ghost. Samples are used only when they end on the entry's own score.
+export function ghostOf(entry) {
+  const pace = unpackPace(entry.pace);
+  const recorded = !!pace && pace[PACE_POINTS - 1] === entry.score;
+  return { name: entry.name, score: entry.score, pace: recorded ? pace : modelPace(entry.score), recorded };
+}
+
+// On an empty board the host sets a pace, so a first flight still has someone to race. Nim is
+// never written to a leaderboard. The target is the Jet Stream title threshold.
+export const NIM_PAR = TITLES[1][0];
+export function houseGhost() {
+  return { name: 'NIM', score: NIM_PAR, pace: modelPace(NIM_PAR), recorded: false, house: true };
+}
+
+// Where a live score stands among the ghosts at second `t`. A ghost level with you stays ahead,
+// the same rule the board uses for ties, so the place at the end of a run is the board rank.
+export function raceAt(ghosts, t, score, run = RUN_SECONDS) {
+  let place = 1, chase = null, chaseAt = Infinity, behind = null, behindAt = -1;
+  for (const ghost of ghosts) {
+    const at = paceAt(ghost.pace, t, run);
+    if (at >= score) {
+      place++;
+      if (at < chaseAt) { chase = ghost; chaseAt = at; }
+    } else if (at > behindAt) { behind = ghost; behindAt = at; }
+  }
+  return {
+    place, of: ghosts.length + 1,
+    chase, gap: chase ? Math.round(chaseAt - score) : 0,
+    behind, lead: behind ? Math.round(score - behindAt) : 0
+  };
+}
+
+// ----- flight report: one reading for each phase -----
+// Pips are the game's own five-step scale. The cut-offs are design choices, like the title
+// thresholds: they describe this run on this device and are not a measured skill standard.
+export const FLICK_STEPS = [700, 550, 450, 350]; // median ms at or under each: 2, 3, 4, 5 pips
+export const TRACK_STEPS = [55, 70, 80, 90];     // % of TRACK shots that landed, at or over each
+
+export function flickPips(medianMs) {
+  return medianMs > 0 ? 1 + FLICK_STEPS.filter(ms => medianMs <= ms).length : 0;
+}
+
+export function trackPips(hits, shots) {
+  if (!shots) return 0;
+  const landed = accuracy(hits, shots);
+  return 1 + TRACK_STEPS.filter(pct => landed >= pct).length;
+}
+
+// No storm hit is a clean phase, but only after enough pops to show the pilot kept flying.
+export function stormPips(stormHits, pops, shots) {
+  if (!shots) return 0;
+  const pips = stormHits === 0 ? 5 : stormHits === 1 ? 3 : stormHits === 2 ? 2 : 1;
+  return pops < 4 ? Math.min(pips, 3) : pips;
+}
+
+// One tip: the weakest phase the pilot actually flew.
+export function flightTip(flick, track, storm, combo) {
+  const flown = [['storm', storm], ['track', track], ['flick', flick]].filter(([, pips]) => pips > 0);
+  if (!flown.length) return 'Pop a happy cloud to start your flight report.';
+  flown.sort((a, b) => a[1] - b[1]);
+  const [weakest, pips] = flown[0];
+  if (pips >= 4) {
+    return combo < 30 ? 'Clean flight. Now hold the combo: x4 arrives at 30 pops in a row.'
+      : 'Clean flight with a full multiplier. Shave your flick time next.';
+  }
+  if (weakest === 'storm') return 'Storm tip: look for the bolt before you click. A storm costs 300 points and your combo.';
+  if (weakest === 'track') return 'Track tip: ride along with a moving cloud for a beat, then click.';
+  return 'Flick tip: move first and click as you arrive. Steady beats frantic.';
+}
+
+// `track` and `storm` are { hits, shots } for their phase; `storm` also has stormHits and dodged.
+export function flightReport({ flickMs, track, storm, combo }) {
+  const flick = flickPips(flickMs);
+  const tracked = trackPips(track.hits, track.shots);
+  const stormy = stormPips(storm.stormHits, storm.hits, storm.shots);
+  return {
+    flick: { pips: flick, line: flickMs > 0 ? flickMs + ' ms median' : 'no timed flicks' },
+    track: { pips: tracked, line: track.shots ? accuracy(track.hits, track.shots) + '% of shots landed' : 'phase not flown' },
+    storm: {
+      pips: stormy,
+      line: storm.shots ? storm.stormHits + (storm.stormHits === 1 ? ' storm hit, ' : ' storms hit, ') + storm.dodged + ' dodged' : 'phase not flown'
+    },
+    tip: flightTip(flick, tracked, stormy, combo)
+  };
+}
+
+// ----- take-home ghost -----
+// A finished run as a short code for a link: initials, score and pace in base 36, pace in tens of
+// points. It carries nothing else about the player.
+export function ghostCode(name, score, pace) {
+  const tag = name === ANON ? '' : name;
+  return [tag, score.toString(36), ...pace.slice(0, PACE_POINTS - 1).map(v => Math.round(Math.max(0, v) / 10).toString(36))].join('.');
+}
+
+export function readGhost(code) {
+  if (typeof code !== 'string' || code.length > 100) return null;
+  const parts = code.split('.');
+  if (parts.length !== PACE_POINTS + 1 || !/^[A-Za-z0-9]{0,3}$/.test(parts[0])) return null;
+  if (!parts.slice(1).every(part => /^[0-9a-z]{1,4}$/.test(part))) return null;
+  const score = parseInt(parts[1], 36);
+  if (score > MAX_SCORE) return null;
+  const pace = parts.slice(2).map(part => Math.min(MAX_SCORE, parseInt(part, 36) * 10));
+  return { name: cleanName(parts[0]), score, pace: [...pace, score], recorded: true, linked: true };
+}
+
+// The older challenge link carried only a score (and the board's warm-up code still does, to keep
+// the code easy to scan from a distance). Its ghost flies the steady pace to that score.
+export function friendGhost(rawScore, rawName) {
+  const score = Math.min(MAX_SCORE, Math.max(0, parseInt(rawScore || '0', 10) || 0));
+  if (!score) return null;
+  const name = cleanName(rawName);
+  return { name: name === ANON ? 'FRIEND' : name, score, pace: modelPace(score), recorded: false, linked: true, unnamed: name === ANON };
+}

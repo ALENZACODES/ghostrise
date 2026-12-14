@@ -65,6 +65,9 @@ export const Sfx = {
   tick() { this.tone(1400, 0.04, 'square', 0.08); },
   whoosh() { this.noise(0.45, 0.18, 900, 0, 'lowpass'); },
   click() { this.tone(900, 0.035, 'square', 0.08); },
+  // Ghost race: a new best place, and the moment a run moves onto pace for first.
+  pass() { this.tone(988, 0.07, 'triangle', 0.13); this.tone(1319, 0.11, 'triangle', 0.13, 0, 0.06); },
+  ace() { [0, 7, 12].forEach((s, i) => this.tone(784 * 2 ** (s / 12), 0.16, 'triangle', 0.14, 0, i * 0.07)); },
   fanfare() {
     const n = [0, 4, 7, 12, 7, 12, 16];
     n.forEach((s, i) => this.tone(523 * 2 ** (s / 12), i === n.length - 1 ? 0.6 : 0.13, 'square', 0.12, 0, i * 0.1));

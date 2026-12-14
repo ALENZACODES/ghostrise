@@ -3,15 +3,23 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as rules from '../js/rules.js';
+import { qrMatrix } from '../js/qr.js';
+import { Turns } from '../js/turns.js';
+import { HOME } from '../js/build.js';
 
 // Execute the actual game loop and event handlers. Only browser drawing, sound and storage are
 // replaced here; these checks do not test rendering or replace the real-browser booth checks.
+// The rules, the turn log and the take-home code are the real modules.
 const source = readFileSync(new URL('../js/game.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '');
+const TODAY = '2026-12-14';
+const NOON = new Date(2026, 11, 14, 12).getTime(); // the stepped clock starts at midday on that day
+let games = 0;
 
-function game() {
-  let now = 0, frame = null, seed = 19;
+function game({ search = '?booth', seed = 19, board = [] } = {}) {
+  let now = 0, frame = null;
   const windowEvents = new Map(), documentEvents = new Map(), canvasEvents = new Map();
-  const scores = [], messages = [], sounds = [];
+  const scores = board.map((entry, i) => ({ acc: 90, rt: 400, bestRt: 300, combo: 10, storms: 0, ...entry, id: 'seed' + i, day: TODAY, ts: -1000 + i }));
+  const messages = [], sounds = [];
   const on = (events, type, fn) => {
     if (!events.has(type)) events.set(type, []);
     events.get(type).push(fn);
@@ -32,7 +40,7 @@ function game() {
     addEventListener: (type, fn) => on(documentEvents, type, fn),
     querySelector: () => null
   };
-  const today = () => '2026-12-14';
+  const today = () => TODAY;
   const top = (day = today(), count = 10) => scores.filter(s => s.day === day)
     .sort((a, b) => b.score - a.score || a.ts - b.ts).slice(0, count);
   const store = {
@@ -48,23 +56,27 @@ function game() {
       return saved;
     }
   };
+  const turns = Object.create(Turns); // the real log, in a namespace of its own for this game
+  turns.ns = '.game' + (++games);
   const sfx = new Proxy({ muted: true }, {
     get: (target, key) => key in target ? target[key] : () => { sounds.push(key); }
   });
   const art = new Proxy({
     C: new Proxy({}, { get: () => '#ffffff' }),
-    fit: (_ctx, _text, size) => size
+    fit: (_ctx, _text, size) => size,
+    MIN_TEXT: 12, FONT: 'sans-serif'
   }, { get: (target, key) => key in target ? target[key] : () => {} });
   const math = Object.create(Math);
   math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   const sandbox = {
-    A: art, Sfx: sfx, R: rules, Store: store,
+    A: art, Sfx: sfx, R: rules, Store: store, Turns: turns, qrMatrix, HOME,
     Relay: { expected: false, detect: async () => false },
     BUILD: 'flow-test', today, live: message => messages.push(message),
     document, navigator: { webdriver: true },
     innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1, isSecureContext: false,
-    location: { search: '?booth', origin: 'http://booth.test', pathname: '/' },
+    location: { search, origin: 'http://booth.test', pathname: '/' },
     performance: { now: () => now },
+    Date: { now: () => NOON + now },
     URLSearchParams, Math: math,
     matchMedia: () => ({ matches: false }),
     addEventListener: (type, fn) => on(windowEvents, type, fn),
@@ -107,6 +119,16 @@ function game() {
     assert.equal(k.state, 'entry');
     tick(700);
   }
+  // Pop a cloud 150 ms after it appears, five times a second, until the run ends on its own clock.
+  function flyOut() {
+    while (k.state === 'play') {
+      tick(150);
+      if (k.state === 'play' && k.g.targets.some(o => o.kind === 'puff')) hit();
+      tick(50);
+    }
+    assert.equal(k.state, 'entry');
+    tick(700);
+  }
   function key(key) { emit(windowEvents, 'keydown', { key }); }
   function save(name = 'SKY') {
     for (const letter of name) key(letter);
@@ -114,7 +136,7 @@ function game() {
     assert.equal(k.state, 'results');
   }
   return {
-    k, scores, sounds, messages, tick, pointer, press, hit, start, finishByIdle, key, save,
+    k, scores, sounds, messages, turns, tick, pointer, press, hit, start, finishByIdle, flyOut, key, save,
     now: () => now,
     jumpWithoutFrame: ms => { now += ms; },
     hide() {
@@ -155,6 +177,9 @@ test('NEXT PILOT starts with empty initials and no previous result', () => {
   assert.equal(g.k.state, 'play');
   assert.equal(g.k.initials.trim(), '');
   assert.equal(g.k.lastEntry, null);
+  assert.equal(g.k.race, null);
+  assert.equal(g.k.report, null);
+  assert.equal(g.k.link, '');
   assert.equal(g.scores.length, 1);
 });
 
@@ -219,4 +244,222 @@ test('a click after the deadline cannot score while the next animation frame is 
   g.pointer(target.x, target.y);
   assert.equal(g.k.state, 'entry');
   assert.equal(g.k.g.hits, hits);
+});
+
+// ----- one sky for every pilot -----
+// Six FLICK clouds for a pilot who waits `wait` ms before each pop.
+function flickSpots(wait, options) {
+  const g = game(options);
+  g.start();
+  const seen = [];
+  for (let i = 0; i < 6; i++) {
+    const cloud = g.k.g.targets.find(o => o.kind === 'puff');
+    assert.ok(cloud, 'cloud ' + i);
+    seen.push([Math.round(cloud.x), Math.round(cloud.y)]);
+    g.tick(wait);
+    g.pointer(cloud.x, cloud.y);
+    g.tick(40);
+  }
+  assert.equal(g.k.g.hits, 6);
+  return seen;
+}
+
+test('a fast pilot and a slow pilot meet the same clouds in the same places', () => {
+  const fast = flickSpots(120, { seed: 3 }), slow = flickSpots(900, { seed: 77 });
+  assert.deepEqual(slow, fast);
+  assert.equal(new Set(fast.map(String)).size, 6, 'six different spots');
+});
+
+test('a sky named in the link replaces today\'s, for every station opened with it', () => {
+  const today = flickSpots(200), finals = flickSpots(200, { search: '?booth&sky=finals' });
+  assert.notDeepEqual(finals, today);
+  assert.deepEqual(flickSpots(350, { search: '?booth&sky=FINALS', seed: 5 }), finals);
+  assert.equal(game({ search: '?booth&sky=finals' }).k.sky, 'FINALS');
+  assert.equal(game().k.sky, TODAY);
+});
+
+test('storms and comets come from the sky too: two runs see the same schedule', () => {
+  const flight = seed => {
+    const g = game({ search: '', seed }); // outside booth mode a quiet pilot is not sent home
+    g.start();
+    const storms = [...g.k.g.storms];
+    g.hit();
+    let comet = null;
+    while (!comet && g.k.g.t < 12) { g.tick(100); comet = g.k.g.targets.find(o => o.kind === 'comet'); }
+    assert.ok(comet, 'the first comet arrives just before second 10');
+    return { storms, fromLeft: comet.vx > 0, y: comet.y, at: g.k.g.t };
+  };
+  const a = flight(1), b = flight(999);
+  assert.deepEqual(a, b);
+  assert.deepEqual(a.storms, rules.skyStorms(TODAY, 45));
+  const planned = rules.skyComet(TODAY, 0);
+  assert.equal(a.fromLeft, planned.fromLeft);
+  assert.ok(Math.abs(a.y - (160 + planned.height * 360)) < 8, 'height from the sky, within one frame of drift');
+  assert.ok(a.at > 9.9 && a.at < 10.1);
+});
+
+// ----- ghost race -----
+// The field lives in the game's own context, so its names are copied out before comparing.
+const names = g => Array.from(g.k.g.field, ghost => ghost.name);
+test('the first flight of the day races Nim, and its saved score keeps a flat 15-sample pace', () => {
+  const g = game();
+  g.start();
+  assert.equal(g.k.g.mode, 'house');
+  assert.deepEqual(names(g), ['NIM']);
+  g.flyOut();
+  g.save('ACE');
+  const saved = g.scores[0];
+  for (const [field, value] of Object.entries(saved)) assert.ok(['string', 'number'].includes(typeof value), field + ' must be flat for the relay');
+  const pace = rules.unpackPace(saved.pace);
+  assert.equal(pace.length, rules.PACE_POINTS);
+  assert.equal(pace.at(-1), saved.score);
+  assert.ok(pace[0] > 0 && pace[0] < saved.score);
+  assert.equal(g.k.race.mode, 'house');
+  assert.equal(g.scores.some(s => s.name === 'NIM'), false, 'the host never goes on the board');
+});
+
+test('the next pilot races that run as a recorded ghost', () => {
+  const g = game();
+  g.finishByIdle();
+  g.save('ACE');
+  g.tick(700);
+  g.press('NEXT PILOT');
+  const field = g.k.g.field;
+  assert.equal(g.k.g.mode, 'field');
+  assert.equal(field.length, 1);
+  assert.equal(field[0].name, 'ACE');
+  assert.equal(field[0].recorded, true);
+  assert.equal(field[0].pace.at(-1), g.scores[0].score);
+});
+
+test('a race starts at the back, calls places only after three seconds and ends on the board rank', () => {
+  // Two ghosts that scored everything in their first seconds, and one nobody will catch.
+  const early = score => rules.packPace(Array(rules.PACE_POINTS).fill(score));
+  const g = game({ board: [{ name: 'AAA', score: 20000, pace: early(20000) }, { name: 'BBB', score: 60000, pace: early(60000) }, { name: 'CCC', score: 900000 }] });
+  g.start();
+  assert.equal(g.k.g.mode, 'field');
+  assert.equal(g.k.g.field.length, 3);
+  assert.equal(g.k.g.race, null, 'no place is called before the first pace sample');
+  g.flyOut();
+  const live = g.messages.filter(m => m.place > 0);
+  assert.ok(live.length > 100, 'the second screen hears the place all run long');
+  assert.ok(live.every(m => m.of === 4 && typeof m.rival === 'string' && m.rival.length > 0));
+  assert.equal(live[0].place, 4, 'last of four when places are first called');
+  assert.deepEqual([...new Set(live.map(m => m.place))], [4, 3, 2], 'then past AAA, then past BBB');
+  assert.equal(g.messages.filter(m => !m.end && !m.off && m.left > 42.2).every(m => m.place === 0), true);
+  const result = g.k.g.result, race = g.k.race;
+  assert.equal(race.place, g.k.Store.rankFor(result.score));
+  assert.equal(race.of, 4);
+  assert.equal(race.place, 2, 'ahead of two ghosts, behind the 900,000 one');
+  assert.equal(race.chase.name, 'CCC');
+  assert.equal(race.chase.gap, 900000 - result.score);
+  assert.equal(race.behind.name, 'BBB');
+  assert.ok(g.sounds.includes('pass'), 'a new best place is heard');
+  g.save('NEW');
+  assert.equal(g.k.Store.rankOf(g.k.lastEntry), 2);
+});
+
+test('a challenge link races one ghost on the link\'s sky; a booth station ignores it', () => {
+  const pace = rules.closePace([100, 400, 900, 1500], 2100);
+  const code = rules.ghostCode('JET', 2100, pace);
+  const g = game({ search: '?sky=2026-12-01&ghost=' + code });
+  g.start();
+  assert.equal(g.k.g.mode, 'duel');
+  assert.equal(g.k.g.sky, '2026-12-01');
+  assert.deepEqual(names(g), ['JET']);
+  assert.equal(g.k.g.field[0].score, 2100);
+  g.flyOut();
+  assert.equal(g.k.race.mode, 'duel');
+  assert.equal(g.k.race.label, "JET'S GHOST");
+  assert.equal(g.messages.filter(m => m.rival === 'JET').every(m => m.place === 0), true, 'a duel is not a place on the board');
+  const booth = game({ search: '?booth&ghost=' + code });
+  booth.start();
+  assert.equal(booth.k.g.mode, 'house');
+  const older = game({ search: '?beat=5000&by=kat' });
+  older.start();
+  assert.deepEqual(names(older), ['KAT']);
+  assert.equal(older.k.g.field[0].score, 5000);
+  assert.equal(older.k.g.field[0].recorded, false);
+});
+
+test('the results carry a flight report and a take-home link that reads back as this run', () => {
+  const g = game();
+  g.start();
+  g.flyOut();
+  const report = g.k.report;
+  assert.match(report.flick.line, /^\d+ ms median$/);
+  assert.match(report.track.line, /^\d+% of shots landed$/);
+  assert.match(report.storm.line, /^\d+ storms? hit, \d+ dodged$/);
+  for (const phase of [report.flick, report.track, report.storm]) assert.ok(phase.pips >= 1 && phase.pips <= 5);
+  assert.ok(report.tip.length > 10);
+  g.save('SKY');
+  assert.ok(g.k.link.startsWith(HOME + '?sky=' + TODAY + '&ghost='));
+  const ghost = rules.readGhost(new URL(g.k.link).searchParams.get('ghost'));
+  assert.equal(ghost.name, 'SKY');
+  assert.equal(ghost.score, g.scores[0].score);
+  assert.ok(qrMatrix(g.k.link), 'the link fits the code drawn on the results screen');
+  g.tick(100); // one frame of the results screen with the code on it
+  assert.equal(g.k.state, 'results');
+});
+
+// ----- booth turn log -----
+test('the turn log times a saved turn and marks a handoff straight from the results', () => {
+  const g = game();
+  g.finishByIdle();
+  g.save('SKY');
+  assert.equal(g.turns.all().length, 0, 'the turn is still open while its result is on screen');
+  g.tick(3000);
+  g.press('NEXT PILOT');
+  const [first] = g.turns.all();
+  assert.equal(first.out, 'saved');
+  assert.equal(first.again, true);
+  assert.equal(first.score, g.scores[0].score);
+  assert.ok(first.result > 12000 && first.result < 14500, 'countdown, eleven seconds of play, initials: ' + first.result);
+  assert.equal(first.ready - first.result, 3000);
+  assert.equal(JSON.stringify(first).includes('SKY'), false);
+});
+
+test('the turn log tells a walk-away, an empty run, a hidden window and abandoned initials apart', () => {
+  const g = game();
+  g.k.start();
+  g.tick(2401);
+  g.tick(8200);                      // nobody touches it
+  assert.equal(g.k.state, 'attract');
+  g.start();
+  g.pointer(20, 700);                // one click into empty sky
+  g.tick(10001);
+  assert.equal(g.k.state, 'attract');
+  g.start();
+  g.hit();
+  g.hide();                          // staff switch windows mid-run
+  g.finishByIdle();
+  g.tick(31000);                     // the fan leaves the initials screen
+  assert.equal(g.k.state, 'attract');
+  assert.deepEqual(g.turns.all().map(t => [t.out, t.again]), [['untouched', false], ['no-hits', false], ['hidden', false], ['unnamed', false]]);
+  assert.deepEqual(g.turns.all().map(t => t.result > 0), [false, false, false, true]);
+  const summary = g.turns.summary(TODAY, NOON + g.now());
+  assert.equal(summary.started, 4);
+  assert.equal(summary.played, 1);
+});
+
+test('the same initials on two saves in a row are marked as a likely replay, without storing them', () => {
+  const g = game();
+  g.finishByIdle();
+  g.save('JET');
+  g.tick(700);
+  g.press('NEXT PILOT');
+  g.tick(2601);
+  g.hit();
+  g.tick(10001);
+  g.tick(700);
+  g.save('JET');
+  g.tick(700);
+  g.press('NEXT PILOT');
+  g.tick(2601);
+  g.hit();
+  g.tick(10001);
+  g.tick(700);
+  g.save('KAT');
+  g.tick(21000);
+  assert.deepEqual(g.turns.all().map(t => [t.out, t.repeat, t.again]), [['saved', false, true], ['saved', true, true], ['saved', false, false]]);
 });

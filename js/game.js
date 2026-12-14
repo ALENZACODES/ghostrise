@@ -1,8 +1,10 @@
 import { Sfx } from './audio.js';
 import { Store, Relay, today, live } from './store.js';
+import { Turns } from './turns.js';
+import { qrMatrix } from './qr.js';
 import * as A from './art.js';
 import * as R from './rules.js';
-import { BUILD } from './build.js';
+import { BUILD, HOME } from './build.js';
 
 const C = A.C;
 const cv = document.getElementById('game');
@@ -12,10 +14,13 @@ const BOOTH = params.has('booth');
 const SOAK = params.has('soak');
 const CAPTURE = params.has('capture'); // frame-stepped mode used to record the demo video
 const AUTOMATED = SOAK || CAPTURE || navigator.webdriver === true;
-const CHALLENGE = Math.max(0, parseInt(params.get('beat') || '0', 10) || 0);
+const NO_QR = params.has('noqr');          // staff: hide the take-home code when the line has to move
+const SKY = R.cleanSky(params.get('sky')); // staff or a challenge link can name the sky; otherwise it is today's
+// A challenge link brings one ghost to race. A booth station ignores it: its ghosts are today's pilots.
+const LINKED = BOOTH ? null : R.readGhost(params.get('ghost')) || R.friendGhost(params.get('beat'), params.get('by'));
 const RUN = SOAK && params.get('run') ? Math.max(5, +params.get('run')) : R.RUN_SECONDS;
-if (SOAK) Store.ns = '.soak';
-else if (CAPTURE) Store.ns = '.capture';
+if (SOAK) { Store.ns = '.soak'; Turns.ns = '.soak'; }
+else if (CAPTURE) { Store.ns = '.capture'; Turns.ns = '.capture'; }
 if (params.has('mute')) Sfx.muted = true; // staff: open a station with ?booth&mute to keep it silent
 
 const PHASES = [
@@ -30,6 +35,7 @@ const NO_PILOT = 8;      // a run nobody has touched by this second goes straigh
 const LOCK = 0.6;        // seconds the initials and results screens ignore input after they appear
 const ARM = 0.25;        // seconds a storm fades in; it cannot be hit before that
 const STORM_BODY = 0.95; // a storm only counts when the click lands on its body
+const RACE_FROM = RUN / R.PACE_POINTS; // seconds of play before places are called: one pace sample in
 
 let W = 0, H = 0, DPR = 1, S = 1, NARROW = false;
 function resize() {
@@ -45,6 +51,7 @@ addEventListener('resize', resize);
 resize();
 const coarse = matchMedia('(pointer: coarse)').matches;
 const TAP = coarse ? 'Tap' : 'Click';
+const num = v => v.toLocaleString('en-US');
 
 let state = 'attract';
 let g = null;
@@ -54,6 +61,8 @@ let shake = 0, flash = 0, slow = 0, realT = 0, lastInput = 0, stateT = 0, frameN
 let banner = null;
 let initials = [' ', ' ', ' '], slot = 0;
 let lastEntry = null, toast = null;
+let lastRace = null, lastReport = null, lastLink = ''; // what the results screen says about the finished run
+let turn = null, prevName = '';                         // the turn being timed; initials of the save before it
 let mouse = { x: -99, y: -99 };
 let offlineState = window.isSecureContext ? 'offline cache loading' : 'relay needed to reload';
 
@@ -61,26 +70,42 @@ function setState(s) { state = s; stateT = 0; lastInput = realT; buttons = []; }
 // The last frantic click of a run, or the second half of a double-click, must not land on a button
 // of the screen that has only just appeared.
 const locked = () => (state === 'entry' || state === 'results') && stateT < LOCK;
+const skyNow = () => SKY || today();
 
 function newRun() {
+  const sky = skyNow();
   g = {
     t: 0, score: 0, combo: 0, maxCombo: 0, hits: 0, shots: 0, flick: [],
-    targets: [], phase: -1, lastPos: { x: W / 2, y: H / 2 }, misses: 0, stormHits: 0,
-    nextStorm: 0, comets: [RUN * 0.22, RUN * 0.5, RUN * 0.75, RUN * 0.9], seed: 0, lastTick: -1, liveAt: -1
+    targets: [], phase: -1, lastPos: { x: W / 2, y: H / 2 }, lastSpawn: { x: W / 2, y: H / 2 },
+    misses: 0, stormHits: 0, dodged: 0, by: [0, 1, 2].map(() => ({ shots: 0, hits: 0 })),
+    comets: [RUN * 0.22, RUN * 0.5, RUN * 0.75, RUN * 0.9], cometN: 0, seed: 0, lastTick: -1, liveAt: -1,
+    sky, spawned: { puff: 0, storm: 0 }, storms: R.skyStorms(sky, RUN),
+    pace: [], field: [], mode: 'house', race: null, raceT: -1, raceScore: -1, bestPlace: Infinity, chip: null, passAt: -9
   };
+  // Every pilot on today's board flies along as a ghost. An empty board leaves Nim to set a pace.
+  const ghosts = LINKED ? [LINKED] : Store.top(today(), Infinity).map(R.ghostOf);
+  g.mode = LINKED ? 'duel' : ghosts.length ? 'field' : 'house';
+  g.field = ghosts.length ? ghosts : [R.houseGhost()];
   parts = []; floats = []; rings = [];
 }
 
 const R0 = () => Math.max(coarse ? 34 : 26, 40 * S);
 const mult = () => R.multFor(g.combo);
+// A lone rival in words: the host, a friend from an older link, or a named ghost.
+const ghostWords = gh => gh.house ? 'Nim' : gh.unnamed ? "your friend's ghost" : gh.name + "'s ghost";
+const ghostLabel = gh => gh.house ? 'NIM' : gh.unnamed ? "YOUR FRIEND'S GHOST" : gh.name + "'S GHOST";
 
-function spawnPos(r) {
+// Where the n-th cloud goes. The sky lists the same spots for every pilot; the game takes the first
+// that is clear of what is on screen and a real flick away. In FLICK that distance is measured from
+// the last cloud's own spot, so the choice does not depend on where a pilot happened to click.
+function spawnPos(spot, r) {
   const top = 110, pad = r * 1.6;
+  const from = g.phase === 0 ? g.lastSpawn : g.lastPos;
   let best = null, bestD = -1;
-  for (let i = 0; i < 24; i++) {
-    const p = { x: pad + Math.random() * (W - pad * 2), y: top + pad + Math.random() * (H * 0.86 - top - pad * 2) };
-    const d = Math.hypot(p.x - g.lastPos.x, p.y - g.lastPos.y);
-    const clear = g.targets.every(o => Math.hypot(o.x - p.x, o.y - p.y) > (o.r + r) * 1.4);
+  for (const [u, v] of spot.tries) {
+    const p = { x: pad + u * (W - pad * 2), y: top + pad + v * (H * 0.86 - top - pad * 2) };
+    const d = Math.hypot(p.x - from.x, p.y - from.y);
+    const clear = g.targets.every(o => o.kind === 'comet' || Math.hypot(o.x - p.x, o.y - p.y) > (o.r + r) * 1.4);
     if (clear && d > Math.min(W, H) * 0.28) return p;
     if (clear && d > bestD) { best = p; bestD = d; }
   }
@@ -89,11 +114,12 @@ function spawnPos(r) {
 
 function spawn(kind, opts = {}) {
   const r = (opts.r || 1) * R0();
-  const p = spawnPos(r);
+  const spot = R.skySpot(g.sky, kind, g.spawned[kind]++);
+  const p = spawnPos(spot, r);
+  if (kind === 'puff') g.lastSpawn = p;
   const sp = (opts.speed || 0) * S;
-  const a = Math.random() * Math.PI * 2;
   const life = opts.life || 1.5;
-  g.targets.push({ kind, x: p.x, y: p.y, r, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, born: g.t, life, max: life, seed: g.seed++, hue: opts.hue || 0 });
+  g.targets.push({ kind, x: p.x, y: p.y, r, vx: Math.cos(spot.angle) * sp, vy: Math.sin(spot.angle) * sp, born: g.t, life, max: life, seed: g.seed++, hue: opts.hue || 0 });
 }
 
 const events = [];
@@ -167,7 +193,8 @@ function entryKey(k) {
 
 function shoot(x, y, ts) {
   if (g.t < 0) return;
-  g.shots++;
+  const phase = g.by[Math.max(0, g.phase)]; // shots and hits are also counted for each phase
+  g.shots++; phase.shots++;
   const forgive = coarse ? 1.3 : 1.12;
   let hit = null;
   // Things you are meant to hit come first and get a forgiving radius ...
@@ -195,7 +222,7 @@ function shoot(x, y, ts) {
     if (navigator.vibrate) navigator.vibrate(120);
     return;
   }
-  g.hits++;
+  g.hits++; phase.hits++;
   const prevMult = mult();
   g.combo++; g.maxCombo = Math.max(g.maxCombo, g.combo);
   let pts;
@@ -219,19 +246,82 @@ function shoot(x, y, ts) {
   if (mult() > prevMult) { Sfx.multUp(); ev('mult'); banner = { txt: 'x' + mult() + ' COMBO', sub: '', t: 0, dur: 0.9, small: true }; }
 }
 
+// ----- ghost race -----
+// The place is worked out when the score changes and three times a second in between, so the
+// number on the HUD does not flicker while ghosts and pilot trade places between two pops.
+function updateRace() {
+  if (g.chip) { g.chip.t -= realT - g.chip.at; g.chip.at = realT; if (g.chip.t <= 0) g.chip = null; }
+  if (g.t < RACE_FROM) return;
+  if (g.race && g.score === g.raceScore && g.t - g.raceT < 0.33) return;
+  const was = g.race, now = R.raceAt(g.field, g.t, g.score, RUN);
+  g.race = now; g.raceT = g.t; g.raceScore = g.score;
+  const solo = g.field.length === 1;
+  // Only a new best place is called out: it is good news, and it gets rarer as the run settles.
+  const better = solo ? !!was && !!was.chase && !now.chase : now.place < g.bestPlace;
+  if (better && was && realT - g.passAt > 0.7) {
+    g.passAt = realT;
+    const txt = solo ? 'AHEAD OF ' + g.field[0].name : now.place === 1 ? 'ON PACE FOR #1' : 'UP TO #' + now.place;
+    g.chip = { txt, t: 1.1, at: realT };
+    if (!solo && now.place === 1) Sfx.ace(); else Sfx.pass();
+    ev('pass');
+  }
+  g.bestPlace = Math.min(g.bestPlace, now.place);
+}
+
+// The one line under the score: who this pilot is racing right now. A phone gets the short form.
+function raceChip(short) {
+  const r = g.race, solo = g.field.length === 1 ? g.field[0] : null;
+  if (g.chip) return { txt: g.chip.txt, color: C.mint };
+  if (!r) return { txt: solo ? (solo.house ? 'NIM SETS THE PACE' : 'RACING ' + solo.name) : num(g.field.length) + (short ? ' GHOSTS' : ' GHOSTS IN YOUR RACE'), color: C.sky };
+  if (solo) {
+    if (short) return r.chase ? { txt: solo.name + ' +' + num(r.gap), color: C.pink } : { txt: 'AHEAD +' + num(r.lead), color: C.mint };
+    return r.chase ? { txt: solo.name + ' LEADS BY ' + num(r.gap), color: C.pink } : { txt: 'AHEAD OF ' + solo.name + ' BY ' + num(r.lead), color: C.mint };
+  }
+  if (short) return r.chase ? { txt: '#' + r.place + '/' + r.of + '  ' + r.chase.name + ' -' + num(r.gap), color: C.white } : { txt: '#1/' + r.of + '  LEAD +' + num(r.lead), color: C.gold };
+  const place = '#' + num(r.place) + ' OF ' + num(r.of) + '  ';
+  return r.chase ? { txt: place + 'CHASING ' + r.chase.name + ' -' + num(r.gap), color: C.white } : { txt: place + 'LEADING BY ' + num(r.lead), color: C.gold };
+}
+
+// What the second screen needs to show the chase.
+function raceLive() {
+  const r = g.race;
+  if (!r) return { place: 0, rival: '' };
+  const rival = r.chase || r.behind;
+  return { place: g.mode === 'field' ? r.place : 0, of: r.of, rival: rival ? rival.name : '', ahead: !r.chase, gap: r.chase ? r.gap : r.lead };
+}
+
+// ----- booth turns -----
+// Each turn is timed from its start action until the station is free again, and logged with what
+// happened. The log is how staff read turns per hour without a stopwatch.
+function openTurn() {
+  if (CAPTURE) return;
+  turn = { at: Date.now(), t0: realT, out: 'untouched', result: 0, score: 0, repeat: false };
+}
+function closeTurn(again) {
+  if (!turn) return;
+  const done = turn;
+  turn = null;
+  Turns.add({ at: done.at, out: done.out, result: done.result, ready: (realT - done.t0) * 1000, score: done.score, again, repeat: done.repeat });
+}
+
 // ----- flow -----
 function startCountdown() {
+  closeTurn(true); // a turn still on its results screen ends here: the next one started straight from it
   if (BOOTH) { initials = [' ', ' ', ' ']; slot = 0; lastEntry = null; }
+  lastRace = null; lastReport = null; lastLink = '';
   slow = 0; shake = 0; flash = 0; banner = null;
   newRun(); g.startedAt = CAPTURE ? frameNow : performance.now();
   g.t = -2.4; setState('play'); Sfx.whoosh();
   if (!SOAK) Sfx.startMusic();
+  openTurn();
 }
 // Back to the title for the next fan: nothing of the last player stays behind.
 function toAttract() {
+  closeTurn(false);
   setState('attract'); Sfx.stopMusic(); g = null;
   slow = 0; shake = 0; flash = 0; banner = null;
   initials = [' ', ' ', ' ']; slot = 0; lastEntry = null;
+  lastRace = null; lastReport = null; lastLink = '';
   live({ off: true });
 }
 
@@ -239,6 +329,7 @@ function toAttract() {
 // music; coming back always gives the next fan a fresh countdown instead of extra scoring time.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && state === 'play') {
+    if (turn) turn.out = 'hidden';
     toAttract();
     toast = { txt: 'Flight interrupted. ' + TAP + ' to start a fresh run.', t: 4 };
   }
@@ -249,18 +340,44 @@ function endRun() {
   g.targets = [];
   live({ end: true, score: g.score });
   if (g.hits === 0) { // nothing to put on the board
+    if (turn && g.shots > 0) turn.out = 'no-hits';
     toast = { txt: 'No clouds popped. ' + TAP + ' to try again.', t: 3 };
     toAttract();
     return;
   }
   Sfx.fanfare(); ev('fanfare');
   const flick = R.flickStats(g.flick);
-  g.result = { score: g.score, acc: R.accuracy(g.hits, g.shots), rt: flick.median, bestRt: flick.fastest, combo: g.maxCombo, storms: g.stormHits, hits: g.hits, shots: g.shots };
+  const pace = R.closePace(g.pace, g.score);
+  g.result = {
+    score: g.score, acc: R.accuracy(g.hits, g.shots), rt: flick.median, bestRt: flick.fastest, combo: g.maxCombo,
+    storms: g.stormHits, hits: g.hits, shots: g.shots, pace: R.packPace(pace)
+  };
+  lastReport = R.flightReport({ flickMs: flick.median, track: g.by[1], storm: { ...g.by[2], stormHits: g.stormHits, dodged: g.dodged }, combo: g.maxCombo });
+  const end = R.raceAt(g.field, RUN, g.score, RUN);
+  lastRace = {
+    mode: g.mode, place: end.place, of: end.of, label: ghostLabel(g.field[0]),
+    chase: end.chase ? { name: end.chase.name, gap: end.gap } : null,
+    behind: end.behind ? { name: end.behind.name, lead: end.lead } : null
+  };
+  if (turn) { turn.out = 'unnamed'; turn.score = g.score; }
   slot = initials.indexOf(' ') < 0 ? 0 : initials.indexOf(' '); // a returning player keeps the initials they typed
   setState('entry');
 }
+// A link that carries this run: its sky and its ghost. `base` is the public game for a take-home
+// code, or this page for a link the player copies.
+function challengeLink(base) {
+  const pace = R.unpackPace(lastEntry.pace) || R.modelPace(lastEntry.score);
+  return base + '?sky=' + g.sky + '&ghost=' + R.ghostCode(lastEntry.name, lastEntry.score, pace);
+}
 function submitEntry(name) {
   lastEntry = Store.add({ name: R.cleanName(name || initials.join('')), ...g.result });
+  if (turn) {
+    turn.out = name === R.ANON ? 'unnamed' : 'saved'; // only the idle timer passes ??? in
+    turn.result = (realT - turn.t0) * 1000;
+    turn.repeat = lastEntry.name !== R.ANON && lastEntry.name === prevName;
+  }
+  prevName = lastEntry.name; // compared with the next save only; never shown, never stored
+  lastLink = challengeLink(HOME);
   setState('results');
   if (Store.rankOf(lastEntry) === 1 && Store.countDay() > 1) { Sfx.comet(); burst(W / 2, H * 0.3, C.gold, 60, 2); }
 }
@@ -291,7 +408,7 @@ function updatePlay(dt) {
   g.t = (frameNow - g.startedAt) / 1000 - 2.4;
   if (realT - g.liveAt >= 0.2) { // the leaderboard screen follows the run as it happens
     g.liveAt = realT;
-    live({ score: g.score, left: Math.max(0, RUN - Math.max(0, g.t)), run: RUN, phase: g.t < 0 ? -1 : Math.max(0, g.phase), combo: g.combo, mult: mult() });
+    live({ score: g.score, left: Math.max(0, RUN - Math.max(0, g.t)), run: RUN, phase: g.t < 0 ? -1 : Math.max(0, g.phase), combo: g.combo, mult: mult(), ...raceLive() });
   }
   if (before < 0) {
     const b = Math.ceil(-before), a = Math.ceil(-g.t);
@@ -313,7 +430,10 @@ function updatePlay(dt) {
   if (BOOTH && g.shots > 0 && realT - lastInput > IDLE_PLAY) { endRun(); return; }
   const left = RUN - g.t;
   if (left <= 5 && Math.ceil(left) !== g.lastTick) { g.lastTick = Math.ceil(left); if (left > 0) Sfx.tick(); }
+  // The pace: the score at every fifteenth of the run, kept with the result for later pilots to race.
+  while (g.pace.length < R.PACE_POINTS && g.t >= (g.pace.length + 1) * RUN / R.PACE_POINTS) g.pace.push(g.score);
   if (g.t >= RUN) { endRun(); return; }
+  updateRace();
 
   // move + expire
   for (const o of g.targets) {
@@ -327,23 +447,25 @@ function updatePlay(dt) {
   const gone = o => o.life <= 0 || (o.kind === 'comet' && (o.x < -200 || o.x > W + 200));
   for (const o of g.targets.filter(gone)) {
     if (o.kind === 'comet') continue; // a bonus that got away costs nothing
-    if (o.kind === 'storm') float(o.x, o.y, 'DODGED', C.mint, 20);
+    if (o.kind === 'storm') { g.dodged++; float(o.x, o.y, 'DODGED', C.mint, 20); }
     else { g.combo = 0; g.misses++; Sfx.miss(); ev('miss'); burst(o.x, o.y, 'rgba(180,190,220,0.6)', 8, 0.4); float(o.x, o.y, 'MISS', '#9aa6c8', 24); }
   }
   g.targets = g.targets.filter(o => !gone(o));
 
+  // What appears next comes from the sky, never from chance: the same for every pilot today.
   const puffs = g.targets.filter(o => o.kind === 'puff').length;
   if (ph === 0 && puffs < 1) spawn('puff', { life: 1.6 });
   if (ph === 1 && puffs < 2) spawn('puff', { life: 2.3, r: 0.85, speed: 150 + g.t * 2, hue: 1 });
   if (ph === 2) {
     if (puffs < 2) spawn('puff', { life: 2.0, r: 0.9, speed: 90 });
-    if (g.t > g.nextStorm) { spawn('storm', { life: 1.7, speed: 40 }); g.nextStorm = g.t + 0.9 + Math.random() * 0.6; }
+    while (g.storms.length && g.storms[0] < g.t - 0.5) g.storms.shift(); // a stalled frame skips the storms it slept through
+    if (g.storms.length && g.t >= g.storms[0]) { g.storms.shift(); spawn('storm', { life: 1.7, speed: 40 }); }
   }
   if (g.comets.length && g.t > g.comets[0]) {
     g.comets.shift();
-    const fromLeft = Math.random() < 0.5, r = R0() * 0.8;
-    const y = 160 + Math.random() * (H * 0.5);
-    g.targets.push({ kind: 'comet', x: fromLeft ? -r : W + r, y, r, vx: (fromLeft ? 1 : -1) * Math.max(380, W * 0.42), vy: (Math.random() - 0.5) * 80, born: g.t, life: 6, max: 6, seed: g.seed++ });
+    const c = R.skyComet(g.sky, g.cometN++), r = R0() * 0.8;
+    const y = 160 + c.height * (H * 0.5);
+    g.targets.push({ kind: 'comet', x: c.fromLeft ? -r : W + r, y, r, vx: (c.fromLeft ? 1 : -1) * Math.max(380, W * 0.42), vy: c.drift * 80, born: g.t, life: 6, max: 6, seed: g.seed++ });
   }
 }
 
@@ -370,6 +492,47 @@ function cornerButtons() {
   const s = 44;
   btn(Sfx.muted ? 'SND OFF' : 'SND ON', W - s * 2.6 - 12, 12, s * 2.6, s, () => Sfx.setMuted(!Sfx.muted));
   if (!coarse && document.fullscreenEnabled) btn('FULL', W - s * 4.6 - 22, 12, s * 1.9, s, () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); });
+}
+
+// Text split into lines that fit a width.
+function wrap(str, size, maxW, weight = '700') {
+  ctx.save();
+  ctx.font = weight + ' ' + Math.round(Math.max(A.MIN_TEXT, size)) + 'px ' + A.FONT;
+  const out = [];
+  let line = '';
+  for (const word of str.split(' ')) {
+    const next = line ? line + ' ' + word : word;
+    if (line && ctx.measureText(next).width > maxW) { out.push(line); line = word; } else line = next;
+  }
+  ctx.restore();
+  if (line) out.push(line);
+  return out;
+}
+
+// A take-home code. Every module covers whole device pixels, so a phone camera sees clean edges.
+// Returns the width it used, or 0 when the box is too small for the code to scan.
+let qrText = '', qrGrid = null;
+function drawQR(c, mid, top, box, text) {
+  if (text !== qrText) { qrText = text; qrGrid = qrMatrix(text, 'M'); }
+  if (!qrGrid) return 0;
+  const n = qrGrid.length, px = c === ctx ? DPR : 1;
+  const unit = Math.floor(box * px / (n + 8)) / px;
+  if (unit * px < 2) return 0;
+  const full = unit * (n + 8), x0 = Math.round((mid - full / 2) * px) / px, y0 = Math.round(top * px) / px;
+  c.save();
+  c.fillStyle = '#ffffff'; A.roundRect(c, x0, y0, full, full, unit * 2); c.fill();
+  c.fillStyle = C.ink;
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col < n; col++) {
+      if (!qrGrid[row][col]) continue;
+      let run = 1;
+      while (col + run < n && qrGrid[row][col + run]) run++;
+      c.fillRect(x0 + (col + 4) * unit, y0 + (row + 4) * unit, unit * run, unit);
+      col += run - 1;
+    }
+  }
+  c.restore();
+  return full;
 }
 
 function drawTargets() {
@@ -411,18 +574,20 @@ function drawHUD() {
   const left = Math.max(0, RUN - Math.max(0, g.t));
   const label = (g.phase >= 0 ? PHASES[g.phase].name : 'READY') + '  ' + left.toFixed(1) + 's';
   const m = mult(), mc = m >= 3 ? C.gold : m >= 2 ? C.pink : C.white;
+  const chip = raceChip(NARROW);
   if (NARROW) {
     // Phone: the timer gets its own line, score and multiplier sit under it, nothing overlaps.
     drawTimer(12, 10, W - 24, 10, left);
     A.text(ctx, label, W / 2, 36, 13, left <= 5 ? C.red : C.white);
-    A.text(ctx, g.score.toLocaleString('en-US'), 12, 62, 30, C.white, 'left', C.cyan);
+    A.text(ctx, num(g.score), 12, 62, 30, C.white, 'left', C.cyan);
     A.text(ctx, 'x' + m, W - 12, 62, 30, mc, 'right', m > 1 ? C.pink : null);
     A.text(ctx, g.combo + ' COMBO', W - 12, 86, 12, C.sky, 'right');
+    A.text(ctx, chip.txt, 12, 86, A.fit(ctx, chip.txt, 12, W - 118), chip.color, 'left');
     return;
   }
-  A.text(ctx, g.score.toLocaleString('en-US'), 22, 46, 44 * Math.max(0.75, S), C.white, 'left', C.cyan);
-  A.text(ctx, 'SCORE', 24, 84, 15, C.sky, 'left');
   const bw = Math.min(W * 0.42, 460);
+  A.text(ctx, num(g.score), 22, 46, 44 * Math.max(0.75, S), C.white, 'left', C.cyan);
+  A.text(ctx, chip.txt, 24, 84, A.fit(ctx, chip.txt, 16, W / 2 - bw / 2 - 44), chip.color, 'left');
   drawTimer(W / 2 - bw / 2, 26, bw, 18, left);
   A.text(ctx, label, W / 2, 66, 18, left <= 5 ? C.red : C.white);
   const top = cornerShown() ? 58 : 0; // the multiplier moves down only when the sound button is above it
@@ -453,14 +618,16 @@ function drawBoard(x, y, w, rows, title) {
     if (me) { ctx.fillStyle = 'rgba(255,210,63,0.18)'; A.roundRect(ctx, x, yy - 14, w, 28, 8); ctx.fill(); }
     A.text(ctx, '#' + (i + 1), x + 8, yy, 18, i === 0 ? C.gold : C.sky, 'left');
     A.text(ctx, e.name, x + w * 0.24, yy, 20, C.white, 'left');
-    A.text(ctx, e.score.toLocaleString('en-US'), x + w - 8, yy, 20, me ? C.gold : C.white, 'right');
+    A.text(ctx, num(e.score), x + w - 8, yy, 20, me ? C.gold : C.white, 'right');
   });
 }
 
-// Staff line on the booth title screen: which build this is and how the relay link is doing.
+// Staff line on the booth title screen: the build, the sky, the turn log and how the relay link is doing.
 function drawStaffLine() {
-  let line = 'build ' + BUILD, color = 'rgba(255,255,255,0.45)';
+  let line = 'build ' + BUILD + '  /  sky ' + skyNow(), color = 'rgba(255,255,255,0.45)';
   line += '  /  ' + offlineState;
+  const log = Turns.summary();
+  if (log.started) line += '  /  ' + log.started + (log.started === 1 ? ' turn' : ' turns') + ' today' + (log.medianReady ? ', median ' + Math.round(log.medianReady / 1000) + ' s' : '');
   if (Relay.expected) {
     line += Relay.on ? '  /  relay connected' : '  /  relay not answering';
     if (Relay.queued) line += '  /  ' + Relay.queued + ' waiting to upload';
@@ -470,6 +637,14 @@ function drawStaffLine() {
   ctx.save(); ctx.globalAlpha = 0.9;
   A.text(ctx, line, 12, H - 14, A.fit(ctx, line, 12, W - 24, '700'), color, 'left', null, '700');
   ctx.restore();
+}
+
+// Who is in the race, said once on the title screen.
+function raceInvite() {
+  if (LINKED) return (LINKED.unnamed ? 'A friend' : LINKED.name) + ' flew ' + num(LINKED.score) + ' on this sky. Race the ghost.';
+  const flights = Store.countDay();
+  if (!flights) return 'First flight of the day. Nim sets the pace.';
+  return flights === 1 ? '1 flight on the board. Its ghost is in your race.' : num(flights) + ' flights on the board. Their ghosts are in your race.';
 }
 
 function drawAttract() {
@@ -482,9 +657,10 @@ function drawAttract() {
   A.nim(ctx, W / 2, H * 0.62, 70 * s, realT, 'idle');
   const pulse = 1 + Math.sin(realT * 3) * 0.03;
   A.text(ctx, 'SKYFLICK', W / 2, H * 0.2, A.fit(ctx, 'SKYFLICK', 120 * s, W - 40) * pulse, C.white, 'center', C.pink);
-  const tag = '45 SECONDS. THREE PHASES. ONE SCORE.';
+  const tag = SKY ? '45 SECONDS. ONE SKY FOR EVERY PILOT: ' + SKY + '.' : '45 SECONDS. THE SAME SKY FOR EVERY PILOT TODAY.';
   A.text(ctx, tag, W / 2, H * 0.2 + 72 * s, A.fit(ctx, tag, 22 * s, W - 24), C.gold);
-  if (CHALLENGE) A.text(ctx, 'A friend scored ' + CHALLENGE.toLocaleString('en-US') + '. Beat it.', W / 2, H * 0.2 + 108 * s, 22 * s, C.mint);
+  const invite = raceInvite();
+  A.text(ctx, invite, W / 2, H * 0.2 + 106 * s, A.fit(ctx, invite, 19 * s, W - 24), C.mint);
   const blink = Math.sin(realT * 5) > -0.3;
   if (blink) A.text(ctx, coarse ? 'TAP TO FLY' : 'CLICK TO FLY', W / 2, H * 0.43, 48 * s, C.cyan, 'center', C.cyan);
   const tips = NARROW ? ['Pop the happy clouds fast.', 'Grab gold comets. Never touch a storm.'] : ['Pop the happy clouds fast. Grab gold comets. Never touch a storm.'];
@@ -521,12 +697,15 @@ function entryLayout() {
 function drawEntry() {
   const r = g.result, L = entryLayout(), u = L.u;
   const cx = L.side ? W * 0.27 : W / 2;
+  const room = (L.side ? W * 0.5 : W) - 24;
   let y = L.side ? (H - L.column) / 2 : (H - L.total) / 2;
   const row = (h, draw) => { draw(y + h / 2); y += h; };
 
-  row(46 * u, yy => A.text(ctx, 'FLIGHT COMPLETE', cx, yy, A.fit(ctx, 'FLIGHT COMPLETE', 40 * u, (L.side ? W * 0.5 : W) - 24), C.white, 'center', C.pink));
-  row(86 * u, yy => A.text(ctx, r.score.toLocaleString('en-US'), cx, yy, 76 * u, C.gold, 'center', C.gold));
-  row(30 * u, yy => A.text(ctx, R.titleFor(r.score).toUpperCase(), cx, yy, 22 * u, C.mint));
+  row(46 * u, yy => A.text(ctx, 'FLIGHT COMPLETE', cx, yy, A.fit(ctx, 'FLIGHT COMPLETE', 40 * u, room), C.white, 'center', C.pink));
+  row(86 * u, yy => A.text(ctx, num(r.score), cx, yy, 76 * u, C.gold, 'center', C.gold));
+  // the title, and where this score lands among today's flights once it is saved
+  const place = R.titleFor(r.score).toUpperCase() + '  /  #' + num(Store.rankFor(r.score)) + ' OF ' + num(Store.countDay() + 1) + ' TODAY';
+  row(30 * u, yy => A.text(ctx, place, cx, yy, A.fit(ctx, place, 22 * u, room), C.mint));
   y += 8 * u;
   row(28 * u, yy => A.text(ctx, 'ENTER YOUR INITIALS', cx, yy, 18 * u, C.sky));
   const box = 56 * u, bgap = 14 * u, bx0 = cx - (box * 3 + bgap * 2) / 2;
@@ -559,45 +738,122 @@ function drawEntry() {
   cornerButtons();
 }
 
+// The race result in one line: who is next to beat, or who was beaten.
+function verdict() {
+  const v = lastRace;
+  if (!v) return null;
+  if (v.mode !== 'field') {
+    return v.chase ? { txt: v.label + ' FINISHED ' + num(v.chase.gap) + ' AHEAD. FLY IT AGAIN.', color: C.white }
+      : { txt: 'YOU BEAT ' + v.label + ' BY ' + num(v.behind.lead) + '.', color: C.gold };
+  }
+  if (!v.chase) return { txt: 'BEST OF THE DAY' + (v.behind ? ', ' + num(v.behind.lead) + ' CLEAR OF ' + v.behind.name : '') + '.', color: C.gold };
+  if (!v.chase.gap) return { txt: 'LEVEL WITH ' + v.chase.name + '. THE EARLIER FLIGHT KEEPS THE PLACE.', color: C.white };
+  return { txt: 'NEXT TARGET: ' + v.chase.name + ', ' + num(v.chase.gap) + ' AHEAD OF YOU.', color: C.white };
+}
+
+// One phase of the flight report: its name, five pips and the number behind them.
+function drawSkill(x, y, w, h, label, color, skill) {
+  ctx.save();
+  A.roundRect(ctx, x, y, w, h, Math.min(14, h * 0.16)); ctx.fillStyle = 'rgba(10,10,40,0.62)'; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = color; ctx.globalAlpha = 0.75; ctx.stroke();
+  ctx.restore();
+  A.text(ctx, label, x + w / 2, y + h * 0.22, h * 0.21, color);
+  const pw = Math.min(w * 0.13, h * 0.22), gap = pw * 0.32, x0 = x + w / 2 - (pw * 5 + gap * 4) / 2, py = y + h * 0.42;
+  for (let i = 0; i < 5; i++) {
+    ctx.save();
+    A.roundRect(ctx, x0 + i * (pw + gap), py, pw, pw * 0.6, pw * 0.18);
+    if (i < skill.pips) { ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 10; }
+    else ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fill();
+    ctx.restore();
+  }
+  A.text(ctx, skill.line, x + w / 2, y + h * 0.8, A.fit(ctx, skill.line, h * 0.17, w - 14, '700'), C.white, 'center', null, '700');
+}
+
 function drawResults() {
   const r = lastEntry, s = Math.max(0.6, S);
-  const wide = W > 820 || (H < 500 && W > H * 1.3);
-  const showBoard = wide && W >= 1000;
+  const side = W >= 1000 && H >= 520;          // Nim and the take-home code on the left, today's board on the right
+  const low = !side && H < 520 && W > H * 1.3; // a phone on its side
+  const stacked = !side && !low;
   const rank = Store.rankOf(r);
-  A.nim(ctx, wide ? W * 0.14 : W * 0.5, wide ? H * 0.5 : H * 0.08, (wide ? 60 : 30) * s, realT, 'cheer');
-  const cx = showBoard ? W * 0.42 : W / 2;
-  const head = r.name + (rank ? '  #' + rank + ' ON THIS BOARD' : '  SCORE REMOVED');
-  A.text(ctx, head, cx, H * (wide ? 0.13 : 0.18), A.fit(ctx, head, 40 * s, W - 24), rank === 1 ? C.gold : C.white, 'center', C.pink);
-  A.text(ctx, r.score.toLocaleString('en-US'), cx, H * (wide ? 0.25 : 0.28), 86 * s, C.gold, 'center', C.gold);
-  A.text(ctx, R.titleFor(r.score).toUpperCase(), cx, H * (wide ? 0.25 : 0.28) + 58 * s, 24 * s, C.mint);
-  const stats = [
-    ['ACCURACY', r.acc + '%'], ['FLICK TIME', r.rt ? r.rt + ' ms' : '-'], ['FASTEST FLICK', r.bestRt ? r.bestRt + ' ms' : '-'],
-    ['BEST COMBO', String(r.combo)], ['TARGETS HIT', String(r.hits)], ['STORMS HIT', String(r.storms)]
-  ];
-  const per = wide ? 3 : 2, colW = wide ? Math.max(124, 150 * s) : 150, rowH = Math.max(52, 62 * s);
-  const sy = H * (wide ? 0.43 : 0.42);
-  stats.forEach(([k, v], i) => {
-    const col = i % per, line = Math.floor(i / per);
-    const x = cx + (col - (per - 1) / 2) * Math.min(colW, (W - 24) / per), yy = sy + line * rowH;
-    A.text(ctx, v, x, yy, Math.max(20, 30 * s), C.white);
-    A.text(ctx, k, x, yy + Math.max(20, 26 * s), 13 * s, C.sky);
+  const cx = side ? W * 0.42 : W / 2;
+  const code = BOOTH && !NO_QR && !!lastLink;
+  const four = !stacked || W >= 620;           // four numbers in one row, or two rows of two
+  // Row heights in layout units; the unit shrinks until the column fits the screen.
+  const units = 44 + 84 + 28 + 26 + 8 + 92 + 10 + (four ? 54 : 104) + 44 + 6 + 58 + (BOOTH ? 30 : 54) + (stacked ? 64 : 0) + (stacked && code ? 152 : 0);
+  const u = Math.min(s * 1.25, (H - 44) / units);
+  const colW = Math.min(600 * u, W - 24, side ? 2 * (W * 0.66 - 16 - cx) : Infinity);
+  const x0 = cx - colW / 2;
+  let y = Math.max(8, (H - 28 - units * u) / 2);
+  const row = (h, draw) => { draw(y + h * u / 2); y += h * u; };
+
+  if (stacked) { A.nim(ctx, cx, y + 26 * u, 24 * u, realT, 'cheer'); y += 64 * u; }
+  else {
+    const gx = x0 / 2, showCode = code && side;
+    A.nim(ctx, gx, H * (showCode ? 0.24 : 0.46), Math.min(60 * s, x0 * 0.24), realT, 'cheer');
+    if (showCode) {
+      const top = H * 0.48, full = drawQR(ctx, gx, top, Math.min(x0 - 32, H * 0.36), lastLink);
+      if (full) {
+        A.text(ctx, 'RACE THIS RUN AT HOME', gx, top - 16, A.fit(ctx, 'RACE THIS RUN AT HOME', 15, x0 - 20), C.gold);
+        A.text(ctx, 'Scan it. Same sky, your ghost.', gx, top + full + 16, A.fit(ctx, 'Scan it. Same sky, your ghost.', 13, x0 - 20, '700'), C.sky, 'center', null, '700');
+      }
+    }
+  }
+
+  const head = r.name + (rank ? '  #' + num(rank) + ' ON THIS BOARD' : '  SCORE REMOVED');
+  row(44, yy => A.text(ctx, head, cx, yy, A.fit(ctx, head, 36 * u, colW), rank === 1 ? C.gold : C.white, 'center', C.pink));
+  row(84, yy => A.text(ctx, num(r.score), cx, yy, 78 * u, C.gold, 'center', C.gold));
+  row(28, yy => A.text(ctx, R.titleFor(r.score).toUpperCase(), cx, yy, 22 * u, C.mint));
+  const v = verdict();
+  row(26, yy => { if (v) A.text(ctx, v.txt, cx, yy, A.fit(ctx, v.txt, 17 * u, colW), v.color); });
+  y += 8 * u;
+
+  // flight report: one card for each phase, then the numbers that belong to the whole run
+  const rep = lastReport, gapX = 10 * u, cw = (colW - gapX * 2) / 3;
+  if (rep) [['FLICK', C.cyan, rep.flick], ['TRACK', C.mint, rep.track], ['STORM', C.pink, rep.storm]].forEach(([label, color, skill], i) => drawSkill(x0 + i * (cw + gapX), y, cw, 92 * u, label, color, skill));
+  y += 102 * u;
+  const stats = [['ACCURACY', r.acc + '%'], ['BEST COMBO', String(r.combo)], ['TARGETS HIT', String(r.hits)], ['FASTEST FLICK', r.bestRt ? r.bestRt + ' ms' : '-']];
+  const per = four ? 4 : 2, cell = colW / per;
+  // one dark plate under the numbers and the tip, so they stay readable over the sunset
+  ctx.save(); A.roundRect(ctx, x0, y - 6 * u, colW, ((four ? 54 : 104) + (rep ? 50 : 0)) * u, 14 * u);
+  ctx.fillStyle = 'rgba(10,10,40,0.62)'; ctx.fill(); ctx.restore();
+  stats.forEach(([k, val], i) => {
+    const x = x0 + cell * (i % per + 0.5), yy = y + Math.floor(i / per) * 50 * u;
+    A.text(ctx, val, x, yy + 16 * u, 26 * u, C.white);
+    A.text(ctx, k, x, yy + 40 * u, A.fit(ctx, k, 12 * u, cell - 8), C.sky);
   });
-  const by = wide ? Math.max(H * 0.68, sy + 2 * rowH + 6) : Math.max(H * 0.68, sy + 3 * rowH - 6);
-  const bw = Math.min(320 * s, W - 40);
+  y += (four ? 54 : 104) * u;
+  if (rep) { // one tip for the next run, on one or two lines
+    let size = 15 * u, lines = wrap(rep.tip, size, colW);
+    if (lines.length > 2) { size *= 0.86; lines = wrap(rep.tip, size, colW); }
+    const lh = Math.max(A.MIN_TEXT, size) * 1.32, first = y + 22 * u - (lines.length - 1) * lh / 2;
+    lines.forEach((line, i) => A.text(ctx, line, cx, first + i * lh, size, C.gold, 'center', null, '700'));
+  }
+  y += 50 * u;
+
+  const bw = Math.min(320 * u, colW), bh = 58 * u;
   const savedHere = Store.persistent !== false;
-  const actionW = savedHere ? bw : (bw - 12 * s) / 2;
-  btn(BOOTH ? 'NEXT PILOT' : 'FLY AGAIN', cx - bw / 2, by, actionW, 62 * s, () => startCountdown(), true);
-  if (!savedHere) btn('SAVE CSV', cx + 6 * s, by, actionW, 62 * s, saveLocalScores);
+  const actionW = savedHere ? bw : (bw - 12 * u) / 2;
+  btn(BOOTH ? 'NEXT PILOT' : 'FLY AGAIN', cx - bw / 2, y, actionW, bh, () => startCountdown(), true);
+  if (!savedHere) btn('SAVE CSV', cx + 6 * u, y, actionW, bh, saveLocalScores);
+  y += bh;
   if (!BOOTH) {
-    const half = (bw - 12 * s) / 2;
-    btn('SHARE CARD', cx - bw / 2, by + 74 * s, half, 50 * s, () => shareCard());
-    btn('CHALLENGE', cx + 6 * s, by + 74 * s, half, 50 * s, () => copyChallenge());
+    const half = (bw - 12 * u) / 2;
+    btn('SHARE CARD', cx - bw / 2, y + 8 * u, half, 46 * u, () => shareCard());
+    btn('CHALLENGE', cx + 6 * u, y + 8 * u, half, 46 * u, () => copyChallenge());
+    y += 54 * u;
   } else {
     const left = Math.max(0, Math.ceil(IDLE_RESET - (realT - lastInput)));
-    A.text(ctx, 'Next pilot in ' + left + 's', cx, by + 96 * s, 18 * s, C.sky);
+    A.text(ctx, 'Next pilot in ' + left + 's', cx, y + 16 * u, 16 * u, C.sky);
+    y += 30 * u;
   }
+  if (stacked && code) {
+    const full = drawQR(ctx, cx, y + 26 * u, 122 * u, lastLink);
+    if (full) A.text(ctx, 'SCAN TO RACE THIS RUN AT HOME', cx, y + 12 * u, A.fit(ctx, 'SCAN TO RACE THIS RUN AT HOME', 14 * u, colW), C.gold);
+  }
+
   const boardY = Math.max(H * 0.16, cornerShown() ? 82 : 0);
-  if (showBoard) drawBoard(W * 0.66, boardY, Math.min(320, W * 0.3), Math.max(3, Math.min(10, Math.floor((H * 0.94 - boardY - 36) / 32))), "TODAY'S TOP 10");
+  if (side) drawBoard(W * 0.66, boardY, Math.min(320, W * 0.3), Math.max(3, Math.min(10, Math.floor((H * 0.94 - boardY - 36) / 32))), "TODAY'S TOP 10");
   let saved = savedHere ? 'Saved on this browser.' : 'Score in this window only. Ask staff before closing.';
   if (Relay.expected) {
     if (Relay.confirmed && Relay.confirmed(r.id)) saved = 'Confirmed by the booth board.';
@@ -616,9 +872,10 @@ function saveLocalScores() {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
+// The copied link carries this run's sky and ghost, so a friend races the run itself.
 function copyChallenge() {
-  const url = location.origin + location.pathname + '?beat=' + lastEntry.score;
-  const done = () => { toast = { txt: 'Challenge link copied', t: 2 }; };
+  const url = challengeLink(location.origin + location.pathname);
+  const done = () => { toast = { txt: 'Challenge link copied: your sky and your ghost', t: 2.5 }; };
   if (navigator.clipboard) navigator.clipboard.writeText(url).then(done, () => { toast = { txt: url, t: 4 }; });
   else toast = { txt: url, t: 4 };
 }
@@ -629,13 +886,14 @@ function shareCard() {
   A.sky(x, 1080, 1080, realT);
   A.nim(x, 540, 640, 110, realT, 'cheer');
   A.puff(x, 190, 560, 70, realT, undefined, 3);
-  A.comet(x, 880, 520, 48, realT, -1, 0.1);
+  A.comet(x, 880, 500, 48, realT, -1, 0.1);
   A.text(x, 'SKYFLICK', 540, 150, 130, C.white, 'center', C.pink);
-  A.text(x, r.score.toLocaleString('en-US'), 540, 320, 150, C.gold, 'center', C.gold);
+  A.text(x, num(r.score), 540, 320, 150, C.gold, 'center', C.gold);
   const rank = Store.rankOf(r);
   A.text(x, R.titleFor(r.score).toUpperCase() + (rank ? '  /  LOCAL #' + rank : ''), 540, 430, 40, C.mint);
+  const coded = drawQR(x, 890, 600, 230, challengeLink(HOME));
   A.text(x, r.acc + '% ACCURACY   ' + (r.rt || '-') + ' MS FLICK   x' + r.combo + ' COMBO', 540, 900, 34, C.white);
-  A.text(x, 'Think you can beat ' + r.name + '?', 540, 970, 30, C.sky);
+  A.text(x, coded ? 'Scan to race ' + r.name + ' on the same sky.' : 'Think you can beat ' + r.name + '?', 540, 970, 30, C.sky);
   c.toBlob(b => {
     const f = new File([b], 'skyflick-' + r.score + '.png', { type: 'image/png' });
     if (navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: 'SKYFLICK', text: 'I scored ' + r.score + ' in SKYFLICK' }).catch(() => {});
@@ -651,9 +909,11 @@ function render() {
   if (state === 'play') {
     drawTargets(); drawFx(); drawHUD();
     if (g.t < 0) {
-      const n = Math.ceil(-g.t), k = (-g.t) % 1;
+      const n = Math.ceil(-g.t), k = (-g.t) % 1, z = Math.max(0.7, S);
       A.text(ctx, n > 0 ? String(n) : 'GO', W / 2, H * 0.45, (140 + k * 60) * Math.max(0.6, S), C.white, 'center', C.pink);
-      A.text(ctx, 'Pop the happy clouds. Avoid storms.', W / 2, H * 0.62, A.fit(ctx, 'Pop the happy clouds. Avoid storms.', 22 * Math.max(0.7, S), W - 24), C.gold);
+      A.text(ctx, 'Pop the happy clouds. Avoid storms.', W / 2, H * 0.62, A.fit(ctx, 'Pop the happy clouds. Avoid storms.', 22 * z, W - 24), C.gold);
+      const race = g.mode === 'field' ? 'You start last of ' + num(g.field.length + 1) + '. Pass the ghosts.' : 'Stay ahead of ' + ghostWords(g.field[0]) + '.';
+      A.text(ctx, race, W / 2, H * 0.62 + 34 * z, A.fit(ctx, race, 19 * z, W - 24), C.mint);
     }
     drawBanner();
     cornerButtons();
@@ -736,8 +996,12 @@ function soakStep(rawMs) {
       else if (soak.prev === 'results') soak.idleResets++;
       if (initials.join('').trim()) fault('initials carried over to the next fan');
       if (lastEntry) fault('last score carried over to the title');
+      if (turn) fault('a turn was still being timed on the title screen');
     }
-    if (soak.prev === 'entry' && state === 'results') { soak.saved++; soak.scores.push(lastEntry.score); }
+    if (soak.prev === 'entry' && state === 'results') {
+      soak.saved++; soak.scores.push(lastEntry.score);
+      if (!R.isPace(lastEntry.pace)) fault('a saved run has no pace for later pilots to race');
+    }
     soak.prev = state; soak.step = 0;
   }
   if (realT < soak.next) return;
@@ -816,7 +1080,8 @@ window.__skyflick = {
   get state() { return state; }, get g() { return g; }, get stateT() { return stateT; },
   get initials() { return initials.join(''); }, get lastEntry() { return lastEntry; },
   get buttons() { return buttons.map(b => ({ label: b.label, x: b.x, y: b.y, w: b.w, h: b.h })); },
-  start: startCountdown, Store, Relay, BUILD
+  get race() { return lastRace; }, get report() { return lastReport; }, get link() { return lastLink; }, get sky() { return skyNow(); },
+  start: startCountdown, Store, Relay, Turns, BUILD
 };
 
 if (!SOAK && !CAPTURE) Relay.detect();
