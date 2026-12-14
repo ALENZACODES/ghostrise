@@ -252,6 +252,21 @@ test('a saved flight that reaches a new layer pulses the climb card and moves th
   assert.equal(b.get('altnote').textContent, 'Every point from every pilot lifts the booth.');
 });
 
+test('at the shared score cap the live climb is a preview, even when other skies fill the space', () => {
+  const b = board({ scores: [entry('same01', { score: 49000 }),
+    ...Array.from({ length: Store.cap - 1 }, (_, i) => entry('beta' + i.toString(36).padStart(4, '0'),
+      { sky: 'BETA', score: 1, ts: Date.now() - 10000 - i }))
+  ] });
+  b.live({ score: 2000 });
+  assert.equal(b.get('alt').textContent, '49,000');
+  assert.equal(b.get('altlive').style.width, '2%', 'the unbanked segment still shows its preview');
+  assert.equal(b.get('altnote').textContent, 'At score limit: lift is a preview until saved.');
+  assert.doesNotMatch(b.get('altnote').textContent, /on course for CLOUD DECK/);
+  Store.remove('beta0000', false);
+  b.render();
+  assert.equal(b.get('altnote').textContent, 'This flight is on course for CLOUD DECK.', 'there is now room to retain the next save');
+});
+
 // ----- staff: the day in numbers -----
 test('the staff screen shows six turn numbers and writes the day report for its own sky', () => {
   const b = board({ staff: true, scores: [
@@ -273,8 +288,12 @@ test('the staff screen shows six turn numbers and writes the day report for its 
   assert.match(b.get('thour').textContent, /^\d$/);
   const text = b.reportText();
   assert.ok(text.includes('sky ALPHA, rules ' + RULESET + ', build ' + BUILD + '.'));
-  assert.ok(text.includes('Started: 3'));
-  assert.ok(text.includes('At that pace one station turns over 60 times an hour'));
+  assert.ok(text.includes('Logged turns: 3'));
+  assert.ok(text.includes('Pace estimate: 60 played turns per hour, assuming no gap between turns.'));
+  assert.ok(text.includes('Scope: completed turns for this date across all skies and rules versions in this browser profile.'));
+  assert.ok(text.includes('Scope: this date, sky ALPHA and rules ' + RULESET + '.'));
+  assert.ok(text.includes('Turn retention limit: ' + b.turns.cap.toLocaleString('en-US') + ' records'));
+  assert.ok(text.includes('Board retention limit: ' + Store.cap.toLocaleString('en-US') + ' records'));
   assert.ok(text.includes('Flights on the board: 2'));
   assert.ok(text.includes('Initials with more than one flight: 1 (2 flights)'));
   assert.ok(text.includes('Median change in flick time, first flight to latest: -30 ms'));
@@ -290,5 +309,47 @@ test('an empty staff screen shows dashes and zeros instead of broken numbers', (
   assert.equal(b.get('tmedian').textContent, '-');
   assert.equal(b.get('trate').textContent, '-');
   assert.equal(b.get('tfree').textContent, '0');
-  assert.match(b.reportText(), /Median turn: no played turns yet/);
+  assert.match(b.reportText(), /Median played turn: no completed played turns yet/);
+});
+
+test('a named-sky report separates all-station turns from the selected retained score group', () => {
+  const b = board({ staff: true, sky: 'FINAL', scores: [
+    entry('final1', { sky: 'FINAL', score: 1000, name: '???' }),
+    entry('other1', { sky: 'QUALIFY', score: 2000, name: 'JET' }),
+    entry('older1', { sky: 'FINAL', rules: 'sky-v1', score: 3000, name: 'JET' })
+  ] });
+  const at = Date.now();
+  // Course fields do not live in a turn record. Every closed turn in the profile is counted.
+  b.turns.add({ at, out: 'saved', result: 50000, ready: 60000, score: 1000, sky: 'FINAL', rules: RULESET });
+  b.turns.add({ at: at + 1, out: 'saved', result: 50000, ready: 60000, score: 2000, sky: 'QUALIFY', rules: RULESET });
+  b.turns.add({ at: at + 2, out: 'unnamed', result: 78000, ready: 78000, score: 3000, sky: 'FINAL', rules: 'sky-v1' });
+  const text = b.reportText();
+  assert.match(text, /Logged turns: 3/);
+  assert.match(text, /confirmed 2, saved after idle 1/);
+  assert.match(text, /across all skies and rules versions in this browser profile/);
+  assert.match(text, /Active turns and results awaiting handoff are absent/);
+  assert.match(text, /Flights on the board: 1/);
+  assert.match(text, /Best score: 1,000\. Median score: 1,000\./);
+  assert.match(text, /Altitude: 1,000/);
+  assert.match(text, /Scores can include other stations synchronized through the relay/);
+  assert.equal(text.includes('Best score: 3,000'), false);
+});
+
+test('staff warns about an unreadable turn log and clears the warning when reads recover', () => {
+  const b = board({ staff: true });
+  b.turns.add({ at: Date.now(), out: 'saved', result: 50000, ready: 60000, score: 1000 });
+  const getItem = localStorage.getItem;
+  try {
+    localStorage.getItem = key => {
+      if (key === b.turns.key()) throw new Error('storage blocked');
+      return getItem(key);
+    };
+    b.turnLog();
+    assert.equal(b.get('tcount').textContent, '1', 'the cached log stays visible with its warning');
+    assert.match(b.get('foot').textContent, /Turn storage unavailable in this window: report may be incomplete/);
+    assert.match(b.reportText(), /Turn storage warning: this window could not read or save the turn log/);
+  } finally { localStorage.getItem = getItem; }
+  b.turnLog();
+  assert.doesNotMatch(b.get('foot').textContent, /Turn storage unavailable/);
+  assert.doesNotMatch(b.reportText(), /Turn storage warning/);
 });

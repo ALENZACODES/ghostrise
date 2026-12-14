@@ -156,7 +156,10 @@ function climb() {
   const last = c.breakers[c.breakers.length - 1];
   let note = last ? last.name + ' reached at ' + clock(last.ts) + ' by ' + pilot(last.pilot) + '.' : 'Every point from every pilot lifts the booth.';
   if (flying > 0) {
-    note = flying >= c.toNext ? 'This flight is on course for ' + c.nextName + '.'
+    // At capacity the save can evict a score, including one in this climb. The live segment is a
+    // preview; the saved list determines the actual lift and whether a layer was reached.
+    note = Store.all().length >= Store.cap ? 'At score limit: lift is a preview until saved.'
+      : flying >= c.toNext ? 'This flight is on course for ' + c.nextName + '.'
       : '+' + num(flying) + ' in flight. ' + num(c.toNext - flying) + ' to ' + c.nextName + '.';
   }
   $('altnote').textContent = note;
@@ -202,13 +205,16 @@ function turnLog() {
   $('trate').textContent = t.perHour ? num(t.perHour) : '-';
   $('tagain').textContent = num(t.again);
   $('tfree').textContent = num(t.released);
+  footer();
 }
 // The same numbers, the board's scores and the climb as plain text for the event recap.
 function reportText() {
   const flights = Store.top(today(), Infinity, context());
+  const turns = Turns.report(today(), Date.now(), true);
   return dayReport({
     day: today(), ...context(), build: BUILD, now: Date.now(),
-    turns: Turns.report(today(), Date.now(), true), flights, back: returning(flights), climb: climbOf(flights)
+    turns, flights, back: returning(flights), climb: climbOf(flights),
+    turnCap: Turns.cap, scoreCap: Store.cap, turnsPersistent: Turns.persistent
   });
 }
 
@@ -326,6 +332,7 @@ addEventListener('keydown', e => {
 function footer() {
   let where = Relay.expected ? (Relay.on ? 'Booth relay connected.' : 'Relay unavailable. Showing scores already on this screen.') : 'Scores on this browser. No internet needed while loaded.';
   if (!Store.persistent) where += ' Storage unavailable: keep this window open and export scores.';
+  if (STAFF && !Turns.persistent) where += ' Turn storage unavailable in this window: report may be incomplete.';
   if (Relay.queued) where += ' ' + Relay.queued + ' waiting to upload.';
   if (Relay.needsKey) where += ' Station key needed.';
   if (Relay.lastError) where += ' ' + Relay.lastError;

@@ -384,9 +384,10 @@ export function climbOf(flights) {
   return { ...climbAt(total), flights: flights.length, breakers };
 }
 
-// What one more flight does to a climb: its lift, and the highest layer it reaches, if any.
-export function climbGain(before, score) {
-  const from = climbAt(before), to = climbAt(from.total + Math.max(0, Math.round(score) || 0));
+// What one more flight does to a climb: its net change and any newly reached layer. The caller
+// can supply the retained total after saving, since a full store may have dropped an older flight.
+export function climbGain(before, score, after) {
+  const from = climbAt(before), to = climbAt(after === undefined ? from.total + Math.max(0, Math.round(score) || 0) : after);
   return { gain: to.total - from.total, to, broke: to.layer > from.layer ? to.name : '' };
 }
 

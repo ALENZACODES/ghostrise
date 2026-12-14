@@ -7,8 +7,9 @@ import { median } from './rules.js';
 
 const BASE = 'skyflick.v1.turns';
 const CAP = 4000;
-// saved: initials entered. unnamed: played, initials screen left alone. untouched: started and
-// never clicked. no-hits: clicked, popped nothing. hidden/resized: the play surface changed mid-run.
+// saved: SAVE SCORE confirmed, including blank or filtered initials. unnamed: saved after the
+// initials screen was left idle. untouched: started and never clicked. no-hits: clicked, popped
+// nothing. hidden/resized: the play surface changed mid-run. A turn is added only at handoff.
 export const OUTCOMES = ['saved', 'unnamed', 'untouched', 'no-hits', 'hidden', 'resized'];
 const memory = new Map(); // per storage key: what this tab holds, also when storage is blocked
 
@@ -79,8 +80,8 @@ export const Turns = {
     return entry;
   },
 
-  // Counts and medians for one day. The title screen asks every frame, so an unchanged answer is
-  // reused for two seconds.
+  // Counts and medians of closed turns for one day, across all skies and rules in this profile.
+  // The title screen asks every frame, so an unchanged answer is reused for two seconds.
   summary(day = today(), now = Date.now(), fresh = false) {
     const list = this.all(fresh), tag = this.key() + '|' + day + '|' + list.length;
     if (!fresh && this._sum && this._sum.tag === tag && Math.abs(now - this._sum.at) < 2000) return this._sum.value;
@@ -99,8 +100,8 @@ export const Turns = {
     return value;
   },
 
-  // The summary plus what a booth lead asks at the end of a day: turns released without a score,
-  // what the median turn means for an hour at one station, and how the day was spread by the clock.
+  // The summary plus released turns and starts by clock hour. perHour estimates continuous play
+  // from the median played turn; it excludes gaps between turns and is not observed throughput.
   report(day = today(), now = Date.now(), fresh = false) {
     const sum = this.summary(day, now, fresh), hours = new Map();
     for (const t of this.all()) {
@@ -137,9 +138,10 @@ export const Turns = {
 // ----- day report -----
 // The day in plain text for whoever runs the booth: what the station logged, what the board holds
 // and how far the climb got. `turns` is Turns.report(), `flights` the day's scores on one sky and
-// rules, `back` and `climb` the readings of those scores from the rules module. The report states
-// counts from one browser and draws no conclusions from them.
-export function dayReport({ day, sky, rules, build, now = Date.now(), turns, flights = [], back = null, climb = null }) {
+// rules, `back` and `climb` the readings of those scores from the rules module. The two sections
+// have different scopes. The caller supplies storage limits and this window's turn-storage state.
+export function dayReport({ day, sky, rules, build, now = Date.now(), turns, flights = [], back = null, climb = null,
+  turnCap = CAP, scoreCap = null, turnsPersistent = true }) {
   const n = v => Math.round(v).toLocaleString('en-US');
   const s = ms => Math.round(ms / 1000) + ' s';
   const clock = ts => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -150,23 +152,37 @@ export function dayReport({ day, sky, rules, build, now = Date.now(), turns, fli
     'Day ' + day + ', sky ' + sky + ', rules ' + rules + ', build ' + build + '.',
     'Written at ' + clock(now) + ' from one browser: the turn log of the play window in this profile and the scores this screen holds.',
     '',
-    'TURNS AT THIS STATION',
-    'Started: ' + n(turns.started),
-    'Played to a result: ' + n(turns.played) + ' (saved with initials ' + n(turns.saved) + ', left unnamed ' + n(turns.unnamed) + ')',
+    'TURNS LOGGED AT THIS STATION',
+    'Scope: completed turns for this date across all skies and rules versions in this browser profile.',
+    'A turn is logged at handoff or return to the title. Active turns and results awaiting handoff are absent.',
+    'Unsaved turns in another window are not available to this report.',
+    'Turn retention limit: ' + n(turnCap) + ' records across all dates. Counts describe the retained log.'
+  ];
+  if (!turnsPersistent) out.push('Turn storage warning: this window could not read or save the turn log. These counts may be stale or incomplete.');
+  out.push(
+    'Logged turns: ' + n(turns.started),
+    'Played to a result: ' + n(turns.played) + ' (confirmed ' + n(turns.saved) + ', saved after idle ' + n(turns.unnamed) + ')',
+    'Confirmed saves can have blank or filtered initials.',
     'Released without a score: ' + n(turns.released) + ' (never touched ' + n(turns.untouched) + ', no cloud popped ' + n(turns.noHits)
       + ', window hidden ' + n(turns.hidden) + ', window resized ' + n(turns.resized) + ')'
-  ];
+  );
   if (turns.medianReady) {
-    out.push('Median turn, from the start action to a free station: ' + s(turns.medianReady));
-    out.push('At that pace one station turns over ' + n(turns.perHour) + ' times an hour');
-  } else out.push('Median turn: no played turns yet');
+    out.push('Median played turn, from the start action to a free station: ' + s(turns.medianReady));
+    out.push('Pace estimate: ' + n(turns.perHour) + ' played turns per hour, assuming no gap between turns.');
+    out.push('The estimate uses completed played turns only and excludes released turns and idle gaps.');
+  } else out.push('Median played turn: no completed played turns yet');
   if (turns.medianResult) out.push('Median time to the result screen: ' + s(turns.medianResult));
-  if (turns.peak) out.push('Busiest hour: ' + hour(turns.peak.hour) + ' with ' + n(turns.peak.count) + (turns.peak.count === 1 ? ' turn' : ' turns'));
-  if (turns.byHour.length) out.push('Turns by hour: ' + turns.byHour.map(h => hour(h.hour) + ' ' + n(h.count)).join(', '));
+  out.push('Logged turns starting in the last 60 minutes: ' + n(turns.lastHour));
+  if (turns.peak) out.push('Busiest logged start hour: ' + hour(turns.peak.hour) + ' with ' + n(turns.peak.count) + (turns.peak.count === 1 ? ' turn' : ' turns'));
+  if (turns.byHour.length) out.push('Turns by start hour: ' + turns.byHour.map(h => hour(h.hour) + ' ' + n(h.count)).join(', '));
   out.push('Next turn started straight from the results screen: ' + n(turns.again));
   out.push('Same initials as the save before: ' + n(turns.repeat) + ' (a hint of a replay, not proof)');
 
-  out.push('', 'SCORES ON THIS SKY AND RULES', 'Flights on the board: ' + n(flights.length));
+  out.push('', 'SCORES RETAINED ON THIS SKY AND RULES',
+    'Scope: this date, sky ' + sky + ' and rules ' + rules + '. Scores can include other stations synchronized through the relay.');
+  if (scoreCap !== null) out.push('Board retention limit: ' + n(scoreCap) + ' records across all dates, skies and rules.');
+  out.push('Flights, comparisons and the climb use this retained subset. Removed or evicted scores are absent.',
+    'Flights on the board: ' + n(flights.length));
   if (flights.length) {
     const scores = flights.map(e => e.score);
     out.push('Best score: ' + n(Math.max(...scores)) + '. Median score: ' + n(median(scores)) + '.');
@@ -178,6 +194,7 @@ export function dayReport({ day, sky, rules, build, now = Date.now(), turns, fli
       out.push('Median change in score, first flight to latest: ' + signed(back.medianScore));
       if (back.timed) out.push('Median change in flick time, first flight to latest: ' + signed(back.medianFlick) + ' ms (' + n(back.timed) + ' with a timed flick both times)');
       out.push('Initials are not identity: two people can share them.');
+      out.push('Compatible runs may come from different devices; these comparisons do not measure training gains.');
     }
   }
   if (climb) {
@@ -185,6 +202,6 @@ export function dayReport({ day, sky, rules, build, now = Date.now(), turns, fli
     out.push('Layers reached: ' + n(climb.layer) + (climb.breakers.length ? ' (' + climb.breakers.map(b => b.name + ' ' + clock(b.ts) + ' ' + b.pilot).join(', ') + ')' : ''));
     out.push('Next layer: ' + climb.nextName + ' at ' + n(climb.next));
   }
-  out.push('', 'These are counts from this browser. They show what happened at the station, not why.');
+  out.push('', 'These counts describe the retained records available to this browser.');
   return out.join('\r\n');
 }

@@ -9,7 +9,7 @@ globalThis.localStorage = {
   removeItem: k => { mem.delete(k); }
 };
 const { Turns, OUTCOMES, dayReport } = await import('../js/turns.js');
-const { today } = await import('../js/store.js');
+const { Store, today } = await import('../js/store.js');
 const { climbOf, returning } = await import('../js/rules.js');
 
 const fresh = ns => { Turns.ns = ns; Turns.clear(); };
@@ -195,23 +195,33 @@ test('day report: plain text with the turns, the scores, returning initials and 
   ];
   const text = dayReport({
     day: today(), sky: 'FINALS', rules: 'sky-v2', build: 'test-build', now,
-    turns: Turns.report(today(), now), flights, back: returning(flights), climb: climbOf(flights)
+    turns: Turns.report(today(), now), flights, back: returning(flights), climb: climbOf(flights),
+    turnCap: Turns.cap, scoreCap: Store.cap
   });
   const lines = text.split('\r\n');
   assert.equal(lines[0], 'SKYFLICK day report');
   assert.equal(lines[1], 'Day ' + today() + ', sky FINALS, rules sky-v2, build test-build.');
   assert.match(lines[2], /^Written at 11:45 from one browser/);
   for (const line of [
-    'Started: 6',
-    'Played to a result: 3 (saved with initials 2, left unnamed 1)',
+    'Scope: completed turns for this date across all skies and rules versions in this browser profile.',
+    'A turn is logged at handoff or return to the title. Active turns and results awaiting handoff are absent.',
+    'Unsaved turns in another window are not available to this report.',
+    'Turn retention limit: 4,000 records across all dates. Counts describe the retained log.',
+    'Logged turns: 6',
+    'Played to a result: 3 (confirmed 2, saved after idle 1)',
     'Released without a score: 3 (never touched 1, no cloud popped 1, window hidden 0, window resized 1)',
-    'Median turn, from the start action to a free station: 72 s',
-    'At that pace one station turns over 50 times an hour',
+    'Median played turn, from the start action to a free station: 72 s',
+    'Pace estimate: 50 played turns per hour, assuming no gap between turns.',
+    'The estimate uses completed played turns only and excludes released turns and idle gaps.',
     'Median time to the result screen: 60 s',
-    'Busiest hour: 10:00 with 3 turns',
-    'Turns by hour: 10:00 3, 11:00 3',
+    'Logged turns starting in the last 60 minutes: 3',
+    'Busiest logged start hour: 10:00 with 3 turns',
+    'Turns by start hour: 10:00 3, 11:00 3',
     'Next turn started straight from the results screen: 1',
     'Same initials as the save before: 1 (a hint of a replay, not proof)',
+    'Scope: this date, sky FINALS and rules sky-v2. Scores can include other stations synchronized through the relay.',
+    'Board retention limit: 2,000 records across all dates, skies and rules.',
+    'Flights, comparisons and the climb use this retained subset. Removed or evicted scores are absent.',
     'Flights on the board: 3',
     'Best score: 31,500. Median score: 30,000.',
     'Initials with more than one flight: 1 (2 flights)',
@@ -219,21 +229,53 @@ test('day report: plain text with the turns, the scores, returning initials and 
     'Median change in score, first flight to latest: +1,500',
     'Median change in flick time, first flight to latest: -30 ms (1 with a timed flick both times)',
     'Initials are not identity: two people can share them.',
+    'Compatible runs may come from different devices; these comparisons do not measure training gains.',
     'Altitude: 86,500',
     'Next layer: THUNDERHEADS at 100,000'
   ]) assert.ok(lines.includes(line), 'missing line: ' + line);
   assert.ok(lines.some(line => /^Layers reached: 1 \(CLOUD DECK \d\d:\d\d \?\?\?\)$/.test(line)), 'the layer, its time and the initials that reached it');
-  assert.equal(lines.at(-1), 'These are counts from this browser. They show what happened at the station, not why.');
+  assert.equal(lines.at(-1), 'These counts describe the retained records available to this browser.');
+  assert.doesNotMatch(text, /Turn storage warning/);
   assert.equal(/\u2014/.test(text), false);
 });
 
 test('day report: an empty day still reads cleanly', () => {
   fresh('.r4');
   const text = dayReport({ day: today(), sky: today(), rules: 'sky-v2', build: 'b', turns: Turns.report(), flights: [], back: returning([]), climb: climbOf([]) });
-  assert.match(text, /Started: 0/);
-  assert.match(text, /Median turn: no played turns yet/);
+  assert.match(text, /Logged turns: 0/);
+  assert.match(text, /Median played turn: no completed played turns yet/);
   assert.match(text, /Flights on the board: 0/);
   assert.match(text, /Initials with more than one flight: 0\r\n/);
   assert.match(text, /Altitude: 0\r\nLayers reached: 0\r\nNext layer: CLOUD DECK at 50,000/);
   assert.equal(/NaN|undefined|null|Infinity/.test(text), false);
+});
+
+test('day report labels confirmed and idle saves without guessing who entered initials', () => {
+  fresh('.r5');
+  Turns.add(turn('saved', { result: 51000, ready: 60000, score: 700 }));
+  Turns.add(turn('unnamed', { result: 78000, ready: 78000, score: 500 }));
+  const text = dayReport({ day: today(), sky: 'TRIAL', rules: 'sky-v2', build: 'b', turns: Turns.report() });
+  assert.match(text, /Played to a result: 2 \(confirmed 1, saved after idle 1\)/);
+  assert.match(text, /Confirmed saves can have blank or filtered initials\./);
+  assert.doesNotMatch(text, /saved with initials|left unnamed/);
+  assert.equal(Turns.all().some(t => 'name' in t || 'initials' in t), false);
+});
+
+test('day report uses the supplied caps and warns when its turn log is only in memory', () => {
+  fresh('.r6');
+  const setItem = localStorage.setItem;
+  try {
+    localStorage.setItem = () => { throw new Error('quota'); };
+    Turns.add(turn('saved', { result: 50000, ready: 60000, score: 700 }));
+  } finally { localStorage.setItem = setItem; }
+  const turns = Turns.report(today(), Date.now(), true);
+  const text = dayReport({ day: today(), sky: 'TRIAL', rules: 'sky-v2', build: 'b', turns,
+    turnCap: 17, scoreCap: 23, turnsPersistent: Turns.persistent });
+  assert.match(text, /Logged turns: 1/);
+  assert.match(text, /Turn retention limit: 17 records/);
+  assert.match(text, /Board retention limit: 23 records/);
+  assert.match(text, /Turn storage warning: this window could not read or save the turn log/);
+  assert.match(text, /These counts may be stale or incomplete/);
+  assert.match(text, /Unsaved turns in another window are not available/);
+  assert.equal(Turns.persistent, false);
 });

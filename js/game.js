@@ -172,8 +172,11 @@ cv.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') wantFulls
 cv.addEventListener('pointermove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
-  lastInput = realT; Sfx.init();
   const k = e.key;
+  // Holding a start or save key is one action, even after a screen's input lock ends.
+  // Ignored repeats must not keep an abandoned station occupied either.
+  if (e.repeat && (k === 'Enter' || k === ' ' || k === 'Escape')) { e.preventDefault(); return; }
+  lastInput = realT; Sfx.init();
   if ((k === 'm' || k === 'M') && state !== 'entry') { if (!BOOTH) Sfx.setMuted(!Sfx.muted); return; }
   if (locked()) return;
   if (state === 'attract' && (k === ' ' || k === 'Enter')) { e.preventDefault(); startCountdown(); }
@@ -378,6 +381,8 @@ function challengeLink(base) {
   return base + '?sky=' + g.sky + '&rules=' + R.RULESET + '&ghost=' + R.ghostCode(lastEntry.name, lastEntry.score, pace);
 }
 function submitEntry(name) {
+  if (BOOTH) Store._fresh(); // include completed board writes before measuring this save's change
+  const before = BOOTH ? R.climbOf(Store.top(g.day, Infinity, boardContext(g.sky))).total : 0;
   lastEntry = Store.add({ name: R.cleanName(name || initials.join('')), ...g.result });
   if (turn) {
     turn.out = name === R.ANON ? 'unnamed' : 'saved'; // only the idle timer passes ??? in
@@ -390,7 +395,9 @@ function submitEntry(name) {
   // the same initials, and on a booth station the lift it gave the day's shared climb.
   const flights = Store.top(g.day, Infinity, boardContext(g.sky));
   lastSince = R.sinceLast(flights, lastEntry);
-  if (BOOTH) lastClimb = R.climbGain(R.climbOf(flights.filter(e => e.id !== lastEntry.id)).total, lastEntry.score);
+  // A full store can drop an older score during this save. Use the totals on each side of the
+  // write, so replacing an old flight cannot claim a layer the booth had already reached.
+  if (BOOTH) lastClimb = R.climbGain(before, lastEntry.score, R.climbOf(flights).total);
   setState('results');
   if (Store.rankOf(lastEntry) === 1 && Store.countDay(g.day, boardContext(g.sky)) > 1) { Sfx.comet(); burst(W / 2, H * 0.3, C.gold, 60, 2); }
   if (lastClimb && lastClimb.broke) { Sfx.layer(); ev('layer'); burst(W / 2, H * 0.3, C.mint, 50, 1.8); }
@@ -652,7 +659,7 @@ function drawStaffLine() {
   let line = 'build ' + BUILD + '  /  sky ' + skyNow(), color = 'rgba(255,255,255,0.45)';
   line += '  /  ' + offlineState;
   const log = Turns.summary();
-  if (log.started) line += '  /  ' + log.started + (log.started === 1 ? ' turn' : ' turns') + ' today' + (log.medianReady ? ', median ' + Math.round(log.medianReady / 1000) + ' s' : '');
+  if (log.started) line += '  /  ' + log.started + (log.started === 1 ? ' turn logged' : ' turns logged') + ' today, all skies' + (log.medianReady ? ', played median ' + Math.round(log.medianReady / 1000) + ' s' : '');
   if (Relay.expected) {
     line += Relay.on ? '  /  relay connected' : '  /  relay not answering';
     if (Relay.queued) line += '  /  ' + Relay.queued + ' waiting to upload';
@@ -787,6 +794,7 @@ function verdict() {
   const v = lastRace;
   if (!v) return null;
   if (v.mode !== 'field') {
+    if (v.chase && v.chase.gap === 0) return { txt: 'LEVEL WITH ' + v.label + '. FLY IT AGAIN.', color: C.white };
     return v.chase ? { txt: v.label + ' FINISHED ' + num(v.chase.gap) + ' AHEAD. FLY IT AGAIN.', color: C.white }
       : { txt: 'YOU BEAT ' + v.label + ' BY ' + num(v.behind.lead) + '.', color: C.gold };
   }
@@ -799,6 +807,11 @@ function verdict() {
 function climbLine() {
   const c = lastClimb;
   if (!c) return null;
+  if (c.gain !== lastEntry.score) {
+    const change = c.gain > 0 ? 'UP ' + num(c.gain) : c.gain < 0 ? 'DOWN ' + num(-c.gain) : 'UNCHANGED';
+    return { txt: 'CLIMB ' + change + '. BOARD TOTAL ' + num(c.to.total) + '.', color: C.sky, glow: null };
+  }
+  if (!c.gain) return { txt: 'CLIMB UNCHANGED. ' + num(c.to.toNext) + ' TO ' + c.to.nextName + '.', color: C.sky, glow: null };
   return c.broke ? { txt: '+' + num(c.gain) + ' LIFTS THE BOOTH TO A NEW LAYER: ' + c.broke + '.', color: C.mint, glow: C.mint }
     : { txt: '+' + num(c.gain) + ' FOR THE CLIMB. ' + num(c.to.toNext) + ' TO ' + c.to.nextName + '.', color: C.mint, glow: null };
 }

@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import * as rules from '../js/rules.js';
 import { qrMatrix } from '../js/qr.js';
 import { Turns } from '../js/turns.js';
+import { Store as LocalStore } from '../js/store.js';
 import { HOME } from '../js/build.js';
 
 // Execute the actual game loop and event handlers. Only browser drawing, sound and storage are
@@ -15,7 +16,7 @@ const TODAY = '2026-12-14';
 const NOON = new Date(2026, 11, 14, 12).getTime(); // the stepped clock starts at midday on that day
 let games = 0;
 
-function game({ search = '?booth', seed = 19, board = [], quiet = false } = {}) {
+function game({ search = '?booth', seed = 19, board = [], quiet = false, boardStore = null } = {}) {
   let now = 0, frame = null, day = TODAY;
   const windowEvents = new Map(), documentEvents = new Map(), canvasEvents = new Map();
   const scores = board.map((entry, i) => ({ acc: 90, rt: 400, bestRt: 300, combo: 10, storms: 0, sky: TODAY, rules: rules.RULESET, ...entry, id: 'seed' + i, day: entry.day ?? TODAY, ts: -1000 + i }));
@@ -43,9 +44,10 @@ function game({ search = '?booth', seed = 19, board = [], quiet = false } = {}) 
   const today = () => day;
   const top = (day = today(), count = 10, context = null) => scores.filter(s => s.day === day && (!context || s.sky === context.sky && s.rules === context.rules))
     .sort((a, b) => b.score - a.score || a.ts - b.ts).slice(0, count);
-  const store = {
+  const store = boardStore || {
     ns: '', persistent: true,
     all: () => scores,
+    _fresh: () => scores,
     top,
     rankOf: entry => top(entry.day, Infinity, entry.sky && entry.rules ? entry : null).findIndex(s => s.id === entry.id) + 1,
     rankFor: (score, day = today(), context = null) => top(day, Infinity, context).filter(s => s.score >= score).length + 1,
@@ -132,7 +134,7 @@ function game({ search = '?booth', seed = 19, board = [], quiet = false } = {}) 
     assert.equal(k.state, 'entry');
     tick(700);
   }
-  function key(key) { emit(windowEvents, 'keydown', { key }); }
+  function key(key, fields = {}) { emit(windowEvents, 'keydown', { key, ...fields }); }
   function save(name = 'SKY') {
     for (const letter of name) key(letter);
     press('SAVE SCORE');
@@ -203,6 +205,43 @@ test('Enter uses the same clean booth handoff and the result lock stops rapid in
   assert.equal(g.k.state, 'play');
   assert.equal(g.k.initials.trim(), '');
   assert.equal(g.k.lastEntry, null);
+});
+
+test('held start and save keys cannot cross screens or postpone the booth idle reset', () => {
+  const g = game();
+  g.tick(16);
+  for (const key of ['Enter', ' ']) g.key(key, { repeat: true });
+  assert.equal(g.k.state, 'attract', 'a held key is not a new start action');
+  g.finishByIdle();
+  g.key('Enter', { repeat: true });
+  assert.equal(g.k.state, 'entry', 'a held key cannot save the new initials screen');
+  assert.equal(g.scores.length, 0);
+  for (const letter of 'JET') g.key(letter);
+  g.key('Enter');
+  assert.equal(g.k.state, 'results');
+  g.tick(700);
+  for (const key of ['Enter', ' ', 'Escape']) g.key(key, { repeat: true });
+  assert.equal(g.k.state, 'results', 'repeats still do nothing after the result lock has ended');
+  assert.equal(g.scores.length, 1);
+  g.tick(19000);
+  g.key('Enter', { repeat: true });
+  g.tick(400);
+  assert.equal(g.k.state, 'attract', 'ignored repeats do not renew the idle timer');
+  g.key('Enter', { repeat: true });
+  assert.equal(g.k.state, 'attract');
+  g.key('Enter');
+  assert.equal(g.k.state, 'play', 'a fresh key press still starts the next flight');
+  assert.equal(g.k.initials.trim(), '');
+});
+
+test('holding Backspace still lets a pilot correct initials', () => {
+  const g = game();
+  g.finishByIdle();
+  for (const letter of 'JET') g.key(letter);
+  for (let i = 0; i < 3; i++) g.key('Backspace', { repeat: true });
+  assert.equal(g.k.initials.trim(), '');
+  g.save('KAT');
+  assert.equal(g.scores[0].name, 'KAT');
 });
 
 test('a long frame stall releases an untouched booth turn without saving it', () => {
@@ -509,6 +548,28 @@ test('a score-only challenge is labelled as a model pace in the game and live me
   assert.ok(raced.every(message => message.model === true));
 });
 
+test('matching Nim or a linked pace is shown as a tie, never as finishing zero points behind', () => {
+  const code = rules.ghostCode('ACE', 2100, rules.modelPace(2100));
+  for (const [search, label] of [
+    ['?booth', 'NIM'],
+    ['?sky=FINALS&rules=' + rules.RULESET + '&ghost=' + code, "ACE'S GHOST"],
+    ['?beat=5000&by=kat', "KAT'S MODEL PACE"]
+  ]) {
+    const g = game({ search });
+    g.start();
+    g.hit();
+    g.k.g.score = g.k.g.field[0].score; // an exact-tie end state
+    g.tick(g.k.g.startedAt + 47400 - g.now());
+    assert.equal(g.k.state, 'entry');
+    g.tick(700);
+    g.save('JET');
+    g.drawn.length = 0;
+    g.tick(16);
+    assert.ok(g.drawn.includes('LEVEL WITH ' + label + '. FLY IT AGAIN.'), label);
+    assert.equal(g.drawn.some(text => text.includes('FINISHED 0 AHEAD')), false);
+  }
+});
+
 test('the results carry a flight report and a take-home link that reads back as this run', () => {
   const g = game();
   g.start();
@@ -580,6 +641,23 @@ test('the turn log tells a walk-away, an empty run, a hidden window and abandone
   const summary = g.turns.summary(TODAY, NOON + g.now());
   assert.equal(summary.started, 4);
   assert.equal(summary.played, 1);
+});
+
+test('manual blank or filtered initials are confirmed saves; abandoned entry is an idle save', () => {
+  const g = game();
+  g.finishByIdle();
+  g.save('');
+  assert.equal(g.scores.at(-1).name, rules.ANON);
+  g.tick(21000);
+  g.finishByIdle();
+  g.save('ASS');
+  assert.equal(g.scores.at(-1).name, rules.ANON);
+  g.tick(21000);
+  g.finishByIdle();
+  g.tick(31000);
+  assert.equal(g.scores.at(-1).name, rules.ANON);
+  assert.deepEqual(g.turns.all().map(turn => turn.out), ['saved', 'saved', 'unnamed']);
+  assert.equal(g.scores.length, 3);
 });
 
 test('the same initials on two saves in a row are marked as a likely replay, without storing them', () => {
@@ -657,6 +735,83 @@ test('the flight that carries the booth into a layer is told so, with a sound of
   g.drawn.length = 0;
   g.tick(16);
   assert.ok(g.drawn.some(text => /^THE CLIMB: 50,\d{3}\. .* TO THE NEXT LAYER: THUNDERHEADS\.$/.test(text)));
+});
+
+test('a full store reports the real net climb change without re-awarding an existing layer', () => {
+  for (const evicted of [100, 300, 1000]) {
+    const store = Object.create(LocalStore);
+    store.ns = '.game-cap' + (++games);
+    store.invalidate();
+    const first = Date.now() - 4000000;
+    store._save(Array.from({ length: store.cap }, (_, i) => ({
+      id: 'cap' + i.toString(36).padStart(4, '0'), name: 'OLD',
+      day: TODAY, sky: TODAY, rules: rules.RULESET, ts: first + i * 1000,
+      score: i === 0 ? evicted : i <= 10 ? 4990 : 0
+    })));
+    const before = rules.climbOf(store.all()).total;
+    assert.equal(before, 49900 + evicted);
+    const g = game({ boardStore: store });
+    g.finishByIdle();
+    g.save('NEW');
+    const score = g.k.lastEntry.score;
+    assert.equal(score, 300);
+    assert.equal(store.all().length, store.cap);
+    assert.equal(store.all().some(entry => entry.id === 'cap0000'), false, 'the real store evicts the old unprotected flight');
+    assert.equal(g.k.climb.to.total, 49900 + score);
+    assert.equal(g.k.climb.gain, score - evicted);
+    assert.equal(g.k.climb.broke, '', 'the climb had reached CLOUD DECK before the save');
+    assert.equal(g.sounds.includes('layer'), false);
+    g.drawn.length = 0;
+    g.tick(16);
+    const change = score > evicted ? 'UP ' + (score - evicted) : score < evicted ? 'DOWN ' + (evicted - score) : 'UNCHANGED';
+    assert.ok(g.drawn.includes('CLIMB ' + change + '. BOARD TOTAL 50,200.'), change);
+    assert.equal(g.drawn.some(text => text.includes('LIFTS THE BOOTH TO A NEW LAYER')), false);
+  }
+});
+
+test('a climb save refreshes completed storage writes before measuring the before total', t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const disk = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => disk.get(key) ?? null,
+    setItem: (key, value) => disk.set(key, String(value))
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  });
+  const store = Object.create(LocalStore);
+  store.ns = '.game-refresh' + (++games);
+  store.invalidate();
+  const entry = { id: 'first1', name: 'OLD', day: TODAY, sky: TODAY, rules: rules.RULESET, ts: Date.now() - 10000, score: 49000 };
+  store._save([entry]);
+  const g = game({ boardStore: store });
+  g.finishByIdle();
+  assert.equal(store.top(TODAY, Infinity, entry).length, 1, 'the play window has cached the earlier board');
+  disk.set(store.key(), JSON.stringify([entry, { ...entry, id: 'later2', name: 'NEW', ts: entry.ts + 1000, score: 1000 }]));
+  g.save('JET');
+  assert.equal(g.k.climb.gain, g.k.lastEntry.score, 'the already-written score belongs to the before total');
+  assert.equal(g.k.climb.to.total, 50000 + g.k.lastEntry.score);
+  assert.equal(g.k.climb.broke, '');
+  assert.equal(g.sounds.includes('layer'), false, 'the earlier save had already reached this layer');
+});
+
+test('a saved zero-point flight leaves the climb unchanged and claims no positive lift', () => {
+  const g = game({ board: [{ name: 'OLD', score: 10000 }] });
+  g.start();
+  g.hit();
+  g.k.g.score = 0; // a popped cloud's points can be cancelled by a storm
+  g.tick(10001);
+  g.tick(700);
+  g.save('JET');
+  assert.equal(g.k.lastEntry.score, 0);
+  assert.equal(g.k.climb.gain, 0);
+  assert.equal(g.k.climb.broke, '');
+  assert.equal(g.sounds.includes('layer'), false);
+  g.drawn.length = 0;
+  g.tick(16);
+  assert.ok(g.drawn.includes('CLIMB UNCHANGED. 40,000 TO CLOUD DECK.'));
+  assert.equal(g.drawn.some(text => text.includes('+0 FOR THE CLIMB')), false);
 });
 
 test('a walk-away saved as ??? still lifts the climb, and its lift does not wait on the title screen', () => {

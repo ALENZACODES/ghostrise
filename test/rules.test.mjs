@@ -485,6 +485,22 @@ test('climb: the lift of one flight and the highest layer it reaches', () => {
   assert.equal(R.climbGain(100, -50).gain, 0);
 });
 
+test('climb: retained totals give net change without re-awarding a layer after eviction', () => {
+  for (const [before, after, gain] of [[50000, 50200, 200], [50200, 50200, 0], [50900, 50200, -700], [50900, 49900, -1000]]) {
+    const result = R.climbGain(before, 300, after);
+    assert.equal(result.gain, gain);
+    assert.equal(result.to.total, after);
+    assert.equal(result.broke, '', 'a changed retained board does not invent a new layer');
+  }
+});
+
+test('climb: a retained total that really reaches a new layer still earns it', () => {
+  const result = R.climbGain(49000, 2000, 50000);
+  assert.equal(result.gain, 1000, '2,000 scored, 1,000 retained net gain');
+  assert.equal(result.to.total, 50000);
+  assert.equal(result.broke, 'CLOUD DECK');
+});
+
 // ----- coming back -----
 test('coming back: a flight is compared with the last one saved under the same initials', () => {
   const board = [
