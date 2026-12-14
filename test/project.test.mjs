@@ -22,9 +22,12 @@ test('every script and page the game needs is in the offline cache list', () => 
 
 test('the offline cache is named after the build and never caches relay calls', () => {
   const sw = read('sw.js');
-  assert.ok(sw.includes("searchParams.get('v')") && sw.includes("'skyflick-' + VERSION"));
+  assert.ok(sw.includes("import { BUILD } from './js/build.js'"));
+  assert.ok(sw.includes("'skyflick-' + BUILD") || sw.includes("'skyflick-' + VERSION"));
   assert.ok(sw.includes("includes('/api/')"));
-  assert.ok(read('js/game.js').includes("register('sw.js?v=' + encodeURIComponent(BUILD))"));
+  for (const page of ['js/game.js', 'js/board.js']) {
+    assert.ok(read(page).includes("register('sw.js?v=' + encodeURIComponent(BUILD), { type: 'module'"));
+  }
 });
 
 test('every module a script imports exists', () => {
