@@ -1,32 +1,60 @@
 html,body{margin:0;height:100%;background:#060924;overflow:hidden;font-family:"Arial Black","Segoe UI Black","Helvetica Neue",system-ui,sans-serif;color:#f4f8ff}
 canvas{display:block;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-body.board{overflow:auto;background:transparent}html:has(body.board){background:#060924}
+
+/* ----- leaderboard screen (board.html) ----- */
+/* Everything is sized from the screen height and laid out in one 100vh grid, so the ten rows always
+   fit: nothing on a booth TV can be scrolled. font-weight keeps the text heavy on machines that have
+   no Arial Black. */
+body.board{background:transparent;font-weight:900}html:has(body.board){background:#060924}
 .sky{position:fixed;inset:0;background:linear-gradient(#060924 0%,#1a1360 50%,#4e1f7c 78%,#ff5a8a 100%);z-index:-1;overflow:hidden}
 .sun{position:absolute;left:50%;top:76%;width:40vmin;height:20vmin;transform:translate(-50%,-100%);border-radius:40vmin 40vmin 0 0;background:linear-gradient(#ffe36e,#ff3f8f);opacity:.8}
 .grid{position:absolute;left:-50%;right:-50%;top:76%;bottom:-10%;background:#12093a;background-image:linear-gradient(rgba(255,79,168,.55) 2px,transparent 2px),linear-gradient(90deg,rgba(255,79,168,.55) 2px,transparent 2px);background-size:80px 40px;transform:perspective(300px) rotateX(60deg);transform-origin:top;animation:roll 2s linear infinite}
 @keyframes roll{to{background-position:0 40px}}
-.board main{max-width:1500px;margin:0 auto;padding:3vh 4vw}
+.board main{height:100vh;height:100dvh;max-width:150vh;box-sizing:border-box;margin:0 auto;padding:2vh 4vw 1.5vh;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 .board header{text-align:center}
-.board h1{font-size:9vh;margin:0;letter-spacing:.06em;text-shadow:0 0 30px #ff4fa8,0 4px 0 #0b1033}
-.board header p{color:#ffd23f;font-size:2.6vh;margin:.5vh 0 3vh}
-.cols{display:grid;grid-template-columns:1.4fr 1fr;gap:3vw}
-#list{list-style:none;margin:0;padding:0}
-#list li{display:grid;grid-template-columns:4em 1fr auto;align-items:center;background:rgba(10,10,40,.65);border:2px solid rgba(58,214,255,.35);border-radius:14px;margin:0 0 1.1vh;padding:1.1vh 1.4vw;font-size:3.6vh;position:relative}
-#list li b{color:#7cc4ff}#list li:first-child{border-color:#ffd23f;box-shadow:0 0 24px rgba(255,210,63,.5)}#list li:first-child b{color:#ffd23f}
-#list li small{grid-column:2/4;font-size:1.6vh;color:#7cc4ff;font-family:system-ui,sans-serif;font-weight:700}
+.board h1{font-size:8vh;line-height:1.1;margin:0;letter-spacing:.06em;text-shadow:0 0 30px #ff4fa8,0 4px 0 #0b1033}
+.board header p{color:#ffd23f;font-size:2.6vh;margin:.4vh 0 2vh}
+.cols{display:grid;grid-template-columns:1.4fr 1fr;grid-template-rows:minmax(0,1fr);gap:3vw;min-height:0;height:100%}
+#list{list-style:none;margin:0;padding:0;display:grid;grid-template-rows:repeat(10,minmax(0,1fr));gap:.9vh;height:100%;min-height:0}
+#list li{display:grid;grid-template-columns:3.2em 1fr auto auto;column-gap:1.4vw;align-items:center;min-height:0;box-sizing:border-box;background:rgba(10,10,40,.65);border:2px solid rgba(58,214,255,.35);border-radius:14px;padding:0 1.4vw;font-size:min(3.4vh,2.6vw);white-space:nowrap}
+#list li b{color:#7cc4ff}
+#list li:first-child{border-color:#ffd23f;box-shadow:0 0 24px rgba(255,210,63,.5)}
+#list li:first-child b{color:#ffd23f}
+#list li small{font-size:.5em;color:#7cc4ff;font-family:system-ui,sans-serif;font-weight:700}
 #list li.new{animation:glow 1.6s ease 2}
-#list li.empty{display:block;text-align:center;color:#7cc4ff;font-size:2.6vh}
+#list li.empty{display:flex;align-items:center;justify-content:center;color:#7cc4ff;font-size:2.6vh;white-space:normal;text-align:center}
 @keyframes glow{50%{background:rgba(255,210,63,.35);transform:scale(1.02)}}
+/* the flight in progress */
+#list li.live{border-color:#ff4fa8;box-shadow:0 0 26px rgba(255,79,168,.6);background:rgba(60,12,60,.75)}
+#list li.live b{color:#ff8cc6}
+#list li.live .n{color:#ffb3da}
+#list li.live .n::before{content:"";display:inline-block;width:.5em;height:.5em;margin-right:.45em;vertical-align:.1em;border-radius:50%;background:#ff4fa8;box-shadow:0 0 12px #ff4fa8;animation:blink 1s ease-in-out infinite}
+#list li.live .s{color:#ffd23f}
+@keyframes blink{50%{opacity:.25}}
+/* staff view (board.html?staff) */
+.staff #list li{grid-template-columns:3.2em 1fr auto auto auto}
+.x{font:inherit;font-size:.42em;letter-spacing:.04em;color:#fff;background:rgba(255,59,92,.3);border:1px solid #ff3b5c;border-radius:8px;padding:.35em .7em;cursor:pointer}
+.x:hover{background:#ff3b5c}
+.board aside{min-height:0;overflow:hidden}
 .card{background:rgba(10,10,40,.7);border:2px solid rgba(255,79,168,.5);border-radius:18px;padding:2.4vh 2vw;margin-bottom:2.4vh;text-align:center}
 .card h2{margin:0;color:#ff4fa8;font-size:2.4vh;letter-spacing:.1em}
 .card .big{font-size:5vh;margin-top:1vh}
-.card .score{font-size:9vh;color:#ffd23f;text-shadow:0 0 24px #ffd23f}
-#lstats{font-family:system-ui,sans-serif;font-weight:700;color:#7cc4ff;font-size:2vh}
+.card .score{font-size:9vh;line-height:1.15;color:#ffd23f;text-shadow:0 0 24px #ffd23f}
+#lstats{font-family:system-ui,sans-serif;font-weight:700;color:#7cc4ff;font-size:2vh;min-height:2.6vh}
 .card.pop{animation:pop .7s ease}
+.card.flying{border-color:#ff4fa8;box-shadow:0 0 40px rgba(255,79,168,.45)}
+.bar{height:1.2vh;margin:.8vh 8% 1.2vh;border-radius:1vh;background:rgba(255,255,255,.14);overflow:hidden}
+.bar i{display:block;height:100%;width:100%;background:#3ad6ff;box-shadow:0 0 12px #3ad6ff;transition:width .2s linear}
 @keyframes pop{30%{transform:scale(1.07);box-shadow:0 0 50px #ff4fa8}}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1vw}
 .stats span{display:block;font-size:3.4vh;color:#5cffc8;white-space:nowrap}
 .stats label{font-size:1.4vh;color:#7cc4ff;letter-spacing:.08em}
-.cta{text-align:center;color:#ffd23f;font-size:2.4vh}
-.board footer{text-align:center;font-family:system-ui,sans-serif;color:rgba(255,255,255,.45);font-size:1.4vh;margin-top:2vh}
-@media (max-width:800px){.cols{grid-template-columns:1fr}}
+.cta{text-align:center;color:#ffd23f;font-size:2.4vh;margin:0}
+.board footer{text-align:center;font-family:system-ui,sans-serif;font-weight:700;color:rgba(255,255,255,.45);font-size:1.4vh;margin-top:1vh;min-height:1.8vh}
+@media (max-width:800px){
+  .cols{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto;gap:1.5vh}
+  .board aside .stats,.board aside .cta{display:none}
+  .card{margin-bottom:0;padding:1.2vh 4vw}
+  .card .big{font-size:3vh;margin-top:.4vh}.card .score{font-size:5vh}
+  #list li{font-size:min(3vh,4.6vw)}
+}
