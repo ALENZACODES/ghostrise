@@ -4,7 +4,7 @@ import { BUILD } from './js/build.js';
 
 const VERSION = BUILD;
 const CACHE = 'skyflick-' + VERSION;
-const FILES = ['./', 'index.html', 'board.html', 'css/style.css', 'js/game.js', 'js/art.js', 'js/audio.js', 'js/store.js', 'js/board.js', 'js/rules.js', 'js/build.js', 'icon.svg', 'manifest.webmanifest'];
+const FILES = ['./', 'index.html', 'board.html', 'css/style.css', 'js/game.js', 'js/art.js', 'js/audio.js', 'js/store.js', 'js/board.js', 'js/rules.js', 'js/turns.js', 'js/qr.js', 'js/build.js', 'icon.svg', 'manifest.webmanifest'];
 const TIMEOUT_MS = 10000;
 const urls = FILES.map(path => new URL(path, self.registration.scope).href);
 const assets = new Set(urls);

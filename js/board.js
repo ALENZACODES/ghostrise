@@ -2,28 +2,39 @@
 // It hears about new scores, and about the run in progress, over BroadcastChannel and storage events,
 // so it needs no server and no Wi-Fi. Served by the booth relay it also gets every station's scores.
 import { Store, Relay, onChange, today } from './store.js';
-import { BUILD } from './build.js';
+import { Turns } from './turns.js';
+import { qrMatrix } from './qr.js';
+import { ANON, cleanSky } from './rules.js';
+import { BUILD, HOME } from './build.js';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-if (params.has('soak')) Store.ns = '.soak';
+if (params.has('soak')) { Store.ns = '.soak'; Turns.ns = '.soak'; }
 const STAFF = params.has('staff'); // board.html?staff adds the tools that change the board
+const NO_QR = params.has('noqr');  // board.html?noqr hides the warm-up code
+const SKY = cleanSky(params.get('sky')); // only when the stations were opened with the same &sky=
 const STAFF_KEY = 'skyflick.staffKey';
 const PHASE = ['FLICK', 'TRACK', 'STORM'];
 const rows = new Map(); // row elements by score id, kept so a row can slide when the order changes
+const num = v => v.toLocaleString('en-US');
 let flashId = null, flashTimer = null;
 let run = null, runTimer = null; // the flight in progress on this machine, if any
-let latestId = null, rememberedKey = '';
-if (STAFF) { document.body.classList.add('staff'); $('staff-tools').hidden = false; }
+let latestId = null, rememberedKey = '', qrLink = '';
+if (STAFF) { document.body.classList.add('staff'); $('staff-tools').hidden = false; $('turns').hidden = false; }
 
 // ----- the list -----
+// A run that is racing today's ghosts sits where its pace would finish, so its row moves both ways.
+function liveRank(day) {
+  const onPace = !run.end && run.place > 0;
+  return { onPace, rank: onPace ? Math.min(run.place, Store.countDay(day) + 1) : Store.rankFor(run.score, day) };
+}
 function models() {
   const day = today();
   const list = Store.top(day, 10).map((e, i) => ({ id: e.id, rank: i + 1, name: e.name, score: e.score, small: e.acc + '% / ' + (e.rt ? e.rt + ' ms' : '-') }));
   if (!run) return list;
-  // The flight in progress gets a row at the place its score would hold right now.
-  const rank = Store.rankFor(run.score, day);
-  const row = { id: 'live', rank, live: true, name: run.end ? 'LANDED' : 'NOW FLYING', score: run.score, small: run.end ? 'entering initials' : run.phase < 0 ? 'get ready' : PHASE[run.phase] + ' / x' + run.mult };
+  const { onPace, rank } = liveRank(day);
+  const small = run.end ? 'entering initials' : run.phase < 0 ? 'get ready' : (onPace ? 'on pace / ' : '') + PHASE[run.phase] + ' / x' + run.mult;
+  const row = { id: 'live', rank, live: true, name: run.end ? 'LANDED' : 'NOW FLYING', score: run.score, small };
   if (rank <= 10) {
     list.splice(rank - 1, 0, row);
     for (let i = rank; i < list.length; i++) list[i].rank = i + 1;
@@ -54,7 +65,7 @@ function rowFor(m) {
   li.children[0].textContent = '#' + m.rank;
   li.children[1].textContent = m.name;
   li.children[2].textContent = m.small;
-  li.children[3].textContent = m.score.toLocaleString('en-US');
+  li.children[3].textContent = num(m.score);
   return li;
 }
 
@@ -85,19 +96,31 @@ function paint(list) {
   }
 }
 
-// ----- the card on the right: the flight in progress, or the latest finished one -----
+// ----- the card on the right: the flight in progress and its chase, or the latest finished one -----
 function card() {
   const day = today();
   latestId = null;
   $('remove-latest').disabled = true;
   $('latest').classList.toggle('flying', !!run);
   $('lbarwrap').hidden = !run || run.end;
+  const chasing = !!run && !run.end && !!run.rival;
+  $('chase').hidden = !chasing;
   if (run) {
+    const { onPace, rank } = liveRank(day);
     $('ltitle').textContent = run.end ? 'FLIGHT COMPLETE' : 'NOW FLYING';
-    $('lname').textContent = '#' + Store.rankFor(run.score, day) + (run.end ? ' TODAY' : ' RIGHT NOW');
-    $('lscore').textContent = run.score.toLocaleString('en-US');
+    $('lname').textContent = run.end ? '#' + num(rank) + ' TODAY' : onPace ? 'ON PACE FOR #' + num(rank) : chasing ? (run.ahead ? 'AHEAD OF ' : 'BEHIND ') + run.rival : '#' + num(rank) + ' RIGHT NOW';
+    $('lscore').textContent = num(run.score);
     $('lbar').style.width = Math.max(0, Math.min(100, 100 * run.left / run.run)) + '%';
-    $('lstats').textContent = run.end ? 'Entering initials' : (run.phase < 0 ? 'Get ready' : PHASE[run.phase]) + ' / ' + Math.ceil(run.left) + ' s left / ' + run.combo + ' combo';
+    let stats = run.end ? 'Entering initials' : (run.phase < 0 ? 'Get ready' : PHASE[run.phase]) + ' / ' + Math.ceil(run.left) + ' s left / ' + run.combo + ' combo';
+    if (chasing) {
+      // Two lanes: the rival's score at this moment of its own run, and the pilot's score now.
+      const rivalAt = Math.max(0, run.ahead ? run.score - run.gap : run.score + run.gap), longest = Math.max(1, rivalAt, run.score);
+      $('cname').textContent = run.rival;
+      $('cbar').style.width = (100 * rivalAt / longest) + '%';
+      $('ybar').style.width = (100 * run.score / longest) + '%';
+      if (onPace) stats = num(run.gap) + (run.ahead ? ' clear of ' : ' behind ') + run.rival + ' / ' + Math.ceil(run.left) + ' s left';
+    }
+    $('lstats').textContent = stats;
     return;
   }
   $('ltitle').textContent = 'LATEST FLIGHT';
@@ -105,13 +128,45 @@ function card() {
   latestId = l ? l.id : null;
   $('remove-latest').disabled = !l;
   $('lname').textContent = l ? l.name + '  #' + Store.rankOf(l) : '---';
-  $('lscore').textContent = l ? l.score.toLocaleString('en-US') : '0';
+  $('lscore').textContent = l ? num(l.score) : '0';
   $('lstats').textContent = l ? l.acc + '% accuracy, ' + (l.rt ? l.rt + ' ms flick' : 'no flick time') + ', x' + l.combo + ' combo' : '';
+}
+
+// ----- warm-up code: the same sky on a phone, racing the best run so far -----
+// The link carries the sky and the best score only, which keeps the code coarse enough to scan
+// from the line. The phone needs its own connection; the booth does not.
+function warmUp() {
+  const box = $('home');
+  if (STAFF || NO_QR) { box.hidden = true; return; }
+  const ace = Store.top(today(), 1)[0];
+  const link = HOME + '?sky=' + (SKY || today()) + (ace ? '&beat=' + ace.score + (ace.name === ANON ? '' : '&by=' + ace.name) : '');
+  $('hometext').textContent = ace ? 'Scan to race today\'s best run on your phone, on the same sky.' : 'Scan to fly today\'s sky on your phone before your turn.';
+  if (link === qrLink) return;
+  qrLink = link;
+  const grid = qrMatrix(link, 'L');
+  box.hidden = !grid;
+  if (!grid) return;
+  const cv = $('qr'), unit = 8, n = grid.length, size = (n + 8) * unit;
+  cv.width = size; cv.height = size;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#ffffff'; c.fillRect(0, 0, size, size);
+  c.fillStyle = '#0b1033';
+  for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) if (grid[r][col]) c.fillRect((col + 4) * unit, (r + 4) * unit, unit, unit);
+}
+
+// ----- staff: what the play window on this PC has logged today -----
+function turnLog() {
+  if (!STAFF) return;
+  const t = Turns.summary(today(), Date.now(), true);
+  $('tcount').textContent = num(t.started);
+  $('tmedian').textContent = t.medianReady ? Math.round(t.medianReady / 1000) + ' s' : '-';
+  $('thour').textContent = num(t.lastHour);
 }
 
 function render() {
   paint(models());
   card();
+  warmUp();
   const st = Store.dayStats();
   $('runs').textContent = st.runs;
   $('bestrt').textContent = st.bestRt ? st.bestRt + ' ms' : '-';
@@ -132,7 +187,13 @@ function onLive(msg) {
   clearTimeout(runTimer);
   if (msg.off) run = null;
   else if (msg.end) { if (run) { run.end = true; run.score = msg.score; } }
-  else run = { score: msg.score, left: msg.left, run: msg.run || 45, phase: msg.phase, combo: msg.combo, mult: msg.mult, end: false };
+  else {
+    run = {
+      score: msg.score, left: msg.left, run: msg.run || 45, phase: msg.phase, combo: msg.combo, mult: msg.mult, end: false,
+      place: Number.isSafeInteger(msg.place) ? msg.place : 0, rival: typeof msg.rival === 'string' ? msg.rival.slice(0, 8) : '',
+      ahead: !!msg.ahead, gap: Number.isFinite(msg.gap) ? Math.max(0, Math.round(msg.gap)) : 0
+    };
+  }
   // A game window that was closed mid-run must not leave a ghost row behind.
   if (run) runTimer = setTimeout(() => { run = null; render(); }, run.end ? 45000 : 3000);
   render();
@@ -178,7 +239,7 @@ async function onRelay(query) {
 }
 async function removeScore(id) {
   const e = Store.all().find(x => x.id === id);
-  if (!e || !confirm('Remove ' + e.name + ' ' + e.score.toLocaleString('en-US') + ' from the board?')) return;
+  if (!e || !confirm('Remove ' + e.name + ' ' + num(e.score) + ' from the board?')) return;
   if (await onRelay('id=' + encodeURIComponent(id))) { Store.remove(id); render(); }
 }
 async function resetDay() {
@@ -189,13 +250,16 @@ async function resetDay() {
     render();
   }
 }
-function exportDay() {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([Store.csv()], { type: 'text/csv' }));
-    a.download = 'skyflick-' + today() + '.csv'; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+function exportDay() { download('skyflick-' + today() + '.csv', Store.csv()); }
+function exportTurns() { download('skyflick-turns-' + today() + '.csv', Turns.csv()); }
 $('export-day').addEventListener('click', exportDay);
+$('export-turns').addEventListener('click', exportTurns);
 $('clear-day').addEventListener('click', resetDay);
 $('remove-latest').addEventListener('click', () => { if (latestId) removeScore(latestId); });
 addEventListener('keydown', e => {
@@ -219,8 +283,10 @@ Relay.detect().then(() => {
 });
 footer();
 setInterval(footer, 1000);
+setInterval(turnLog, 5000);
 setInterval(render, 30000); // also rolls over at midnight
 render();
+turnLog();
 
 if ('serviceWorker' in navigator && window.isSecureContext && !params.has('soak')) {
   navigator.serviceWorker.register('sw.js?v=' + encodeURIComponent(BUILD), { type: 'module', updateViaCache: 'none' }).catch(() => {});

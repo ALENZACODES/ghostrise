@@ -19,6 +19,10 @@
         <div class="big" id="lname">---</div>
         <div class="score" id="lscore">0</div>
         <div class="bar" id="lbarwrap" hidden><i id="lbar"></i></div>
+        <div class="chase" id="chase" hidden>
+          <div class="lane"><b id="cname">---</b><span><i id="cbar"></i></span></div>
+          <div class="lane you"><b>NOW</b><span><i id="ybar"></i></span></div>
+        </div>
         <div id="lstats"></div>
       </div>
       <div class="card stats">
@@ -26,13 +30,23 @@
         <div><span id="bestrt">-</span><label>FASTEST FLICK</label></div>
         <div><span id="avgacc">-</span><label>AVERAGE ACCURACY</label></div>
       </div>
-      <p class="cta">Play at the booth. 45 seconds. Beat the top score.</p>
+      <div class="card stats" id="turns" hidden>
+        <div><span id="tcount">0</span><label>TURNS TODAY, THIS PC</label></div>
+        <div><span id="tmedian">-</span><label>MEDIAN TURN</label></div>
+        <div><span id="thour">0</span><label>LAST 60 MINUTES</label></div>
+      </div>
+      <div class="card home" id="home" hidden>
+        <canvas id="qr" width="1" height="1" role="img" aria-label="Code that opens the game on today's sky"></canvas>
+        <p><b>WAITING? WARM UP.</b><span id="hometext">Scan to fly today's sky on your phone.</span></p>
+      </div>
+      <p class="cta">Play at the booth. 45 seconds. Same sky for every pilot.</p>
     </aside>
   </section>
   <footer>
     <p id="foot" role="status"></p>
     <nav id="staff-tools" aria-label="Leaderboard staff tools" hidden>
       <button id="export-day" type="button">EXPORT CSV</button>
+      <button id="export-turns" type="button">EXPORT TURNS</button>
       <button id="remove-latest" type="button" disabled>REMOVE LATEST</button>
       <button id="clear-day" type="button">CLEAR TODAY</button>
     </nav>
