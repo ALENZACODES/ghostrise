@@ -8,6 +8,7 @@ const ctx = cv.getContext('2d');
 const params = new URLSearchParams(location.search);
 const BOOTH = params.has('booth');
 const SOAK = params.has('soak');
+const CAPTURE = params.has('capture'); // frame-stepped mode used to record the demo video
 const CHALLENGE = Math.max(0, parseInt(params.get('beat') || '0', 10) || 0);
 const RUN = SOAK && params.get('run') ? Math.max(5, +params.get('run')) : 45;
 if (SOAK) Store.ns = '.soak';
@@ -81,6 +82,8 @@ function spawn(kind, opts = {}) {
   g.targets.push({ kind, x: p.x, y: p.y, r, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, born: g.t, life, max: life, seed: g.seed++, hue: opts.hue || 0 });
 }
 
+const events = [];
+function ev(type) { if (CAPTURE) events.push({ t: realT, type, combo: g ? g.combo : 0 }); }
 function burst(x, y, color, n = 18, power = 1) {
   for (let i = 0; i < n && parts.length < 700; i++) {
     const a = Math.random() * Math.PI * 2, v = (120 + Math.random() * 380) * power * S;
@@ -133,7 +136,7 @@ function shoot(x, y) {
     if (Math.hypot(o.x - x, o.y - y) < o.r * forgive) { hit = o; break; }
   }
   if (!hit) {
-    g.combo = 0; Sfx.whiff();
+    g.combo = 0; Sfx.whiff(); ev('whiff');
     burst(x, y, 'rgba(255,255,255,0.6)', 5, 0.3);
     return;
   }
@@ -143,7 +146,7 @@ function shoot(x, y) {
     g.stormHits++; g.combo = 0;
     const pen = 300;
     g.score = Math.max(0, g.score - pen);
-    Sfx.zap(); shake = 18; flash = 0.35;
+    Sfx.zap(); ev('zap'); shake = 18; flash = 0.35;
     burst(x, y, C.violet, 26, 1.2); burst(x, y, C.gold, 10, 1.4);
     float(x, y, '-' + pen + ' STORM!', C.red, 40);
     if (navigator.vibrate) navigator.vibrate(120);
@@ -155,7 +158,7 @@ function shoot(x, y) {
   let pts;
   if (hit.kind === 'comet') {
     pts = Math.round(500 * mult());
-    Sfx.comet(); slow = 0.45; shake = 10;
+    Sfx.comet(); ev('comet'); slow = 0.45; shake = 10;
     burst(x, y, C.gold, 40, 1.6); burst(x, y, C.pink, 20, 1.2);
     float(x, y - 10, '+' + pts + ' COMET!', C.gold, 46);
   } else {
@@ -163,7 +166,7 @@ function shoot(x, y) {
     if (!g.best || rt < g.best) g.best = rt;
     const speed = Math.max(0, Math.min(1, 1 - (rt - 200) / 900));
     pts = Math.round((60 + 240 * speed) * mult());
-    Sfx.pop(g.combo); shake = Math.max(shake, 4);
+    Sfx.pop(g.combo); ev('pop'); shake = Math.max(shake, 4);
     burst(x, y, hit.hue ? C.mint : C.cyan, 16); burst(x, y, '#ffffff', 8, 0.7);
     float(x, y - hit.r, '+' + pts, rt < 450 ? C.gold : C.white, rt < 450 ? 40 : 32);
     if (rt < 450) float(x, y + hit.r * 0.4, rt + ' ms', C.mint, 22);
@@ -171,7 +174,7 @@ function shoot(x, y) {
   rings.push({ x, y, r: hit.r, life: 0.35, color: hit.kind === 'comet' ? C.gold : C.cyan });
   g.score += pts;
   g.lastPos = { x, y };
-  if (mult() > prevMult) { Sfx.multUp(); banner = { txt: 'x' + mult() + ' COMBO', sub: '', t: 0, dur: 0.9, small: true }; }
+  if (mult() > prevMult) { Sfx.multUp(); ev('mult'); banner = { txt: 'x' + mult() + ' COMBO', sub: '', t: 0, dur: 0.9, small: true }; }
 }
 
 // ----- flow -----
@@ -182,7 +185,7 @@ function startCountdown() {
 function toAttract() { setState('attract'); Sfx.stopMusic(); g = null; }
 
 function endRun() {
-  Sfx.stopMusic(); Sfx.fanfare();
+  Sfx.stopMusic(); Sfx.fanfare(); ev('fanfare');
   g.targets = [];
   const acc = g.shots ? Math.round(g.hits / g.shots * 100) : 0;
   const rt = g.rts.length ? Math.round(g.rts.reduce((a, b) => a + b, 0) / g.rts.length) : 0;
@@ -225,14 +228,14 @@ function updatePlay(dt) {
   g.t += dt;
   if (before < 0) {
     const b = Math.ceil(-before), a = Math.ceil(-g.t);
-    if (a !== b && b > 0) Sfx.beep(a <= 0);
+    if (a !== b && b > 0) { Sfx.beep(a <= 0); ev(a <= 0 ? 'go' : 'beep'); }
     if (g.t < 0) return;
   }
   const ph = g.t >= PHASES[2].at ? 2 : g.t >= PHASES[1].at ? 1 : 0;
   if (ph !== g.phase) {
     g.phase = ph; g.targets = g.targets.filter(o => o.kind !== 'puff' || ph === 0);
     banner = { txt: PHASES[ph].name, sub: PHASES[ph].sub, t: 0, dur: 1.6 };
-    if (ph > 0) Sfx.whoosh();
+    if (ph > 0) { Sfx.whoosh(); ev('whoosh'); }
   }
   const left = RUN - g.t;
   if (left <= 5 && Math.ceil(left) !== g.lastTick) { g.lastTick = Math.ceil(left); if (left > 0) Sfx.tick(); }
@@ -248,7 +251,7 @@ function updatePlay(dt) {
     o.life -= dt;
   }
   for (const o of g.targets.filter(o => o.life <= 0 || (o.kind === 'comet' && (o.x < -200 || o.x > W + 200)))) {
-    if (o.kind !== 'storm') { g.combo = 0; g.misses++; Sfx.miss(); burst(o.x, o.y, 'rgba(180,190,220,0.6)', 8, 0.4); float(o.x, o.y, 'MISS', '#9aa6c8', 24); }
+    if (o.kind !== 'storm') { g.combo = 0; g.misses++; Sfx.miss(); ev('miss'); burst(o.x, o.y, 'rgba(180,190,220,0.6)', 8, 0.4); float(o.x, o.y, 'MISS', '#9aa6c8', 24); }
     else float(o.x, o.y, 'DODGED', C.mint, 20);
   }
   g.targets = g.targets.filter(o => o.life > 0 && !(o.kind === 'comet' && (o.x < -200 || o.x > W + 200)));
@@ -526,6 +529,7 @@ function drawSoak() {
 // ----- main loop -----
 let last = performance.now();
 function frame(now) {
+  if (CAPTURE) return;
   let dt = (now - last) / 1000; last = now;
   if (!(dt > 0)) dt = 0.016;
   dt = Math.min(dt, 0.05);
@@ -540,8 +544,44 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+if (!CAPTURE) requestAnimationFrame(frame);
 window.__skyflick = { get state() { return state; }, get g() { return g; }, start: startCountdown, Store };
 
 if (!SOAK) Relay.detect();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ----- capture mode: a human-like player for the demo video, stepped one frame at a time -----
+if (CAPTURE) {
+  const cap = { x: W * 0.5, y: H * 0.6, aim: null, wait: 0, name: (params.get('name') || 'SKY').toUpperCase().slice(0, 3), typed: 0, hold: 0, miss: 0 };
+  window.__events = events;
+  window.__cap = cap;
+  window.__step = (dt) => {
+    update(dt);
+    if (state === 'play' && g.t > 0) {
+      if (!cap.aim || !g.targets.includes(cap.aim)) {
+        const ok = g.targets.filter(o => o.kind !== 'storm').sort((a, b) => (b.kind === 'comet') - (a.kind === 'comet') || a.born - b.born);
+        cap.aim = ok[0] || null; cap.wait = 0.12 + Math.random() * 0.16;
+      }
+      if (cap.aim) {
+        const o = cap.aim;
+        cap.wait -= dt;
+        if (cap.wait <= 0) {
+          const k = 1 - Math.exp(-dt * (o.kind === 'comet' ? 22 : 15));
+          cap.x += (o.x - cap.x) * k; cap.y += (o.y - cap.y) * k;
+          if (Math.hypot(o.x - cap.x, o.y - cap.y) < o.r * 0.35) {
+            if (Math.random() < 0.06) onPointer(cap.x + o.r * 1.6, cap.y + o.r * 1.2); // the odd human miss
+            else onPointer(cap.x, cap.y);
+            cap.aim = null;
+          }
+        }
+      }
+    } else if (state === 'entry') {
+      cap.hold += dt;
+      if (cap.hold > 0.9 && cap.typed < 3 && cap.hold > 0.9 + cap.typed * 0.45) { initials[cap.typed] = cap.name[cap.typed]; slot = Math.min(2, cap.typed + 1); cap.typed++; }
+      if (cap.typed >= 3 && cap.hold > 3.0) { submitEntry(); cap.typed = 0; cap.hold = 0; }
+    }
+    mouse.x = cap.x; mouse.y = cap.y;
+    render();
+  };
+  window.__go = () => { Sfx.init = () => {}; startCountdown(); };
+}

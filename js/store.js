@@ -46,7 +46,7 @@ export const Store = {
   dayStats(day = today()) {
     const l = this.all().filter(e => e.day === day);
     if (!l.length) return { runs: 0, bestRt: 0, avgAcc: 0, best: 0 };
-    const rts = l.map(e => e.rt).filter(x => x > 0);
+    const rts = l.map(e => e.bestRt).filter(x => x > 0);
     return {
       runs: l.length,
       best: Math.max(...l.map(e => e.score)),
@@ -79,7 +79,7 @@ export const Relay = {
   on: false,
   pendingKey() { return Store.key() + '.pending'; },
   async detect() {
-    if (location.protocol === 'file:' || location.hostname.endsWith('github.io')) return false;
+    if (location.protocol !== 'http:') return false; // the booth relay is plain http on the local network
     try {
       const r = await fetch('api/health', { cache: 'no-store' });
       const j = r.ok ? await r.json() : {};

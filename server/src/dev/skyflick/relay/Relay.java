@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.Serial;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +22,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -39,6 +41,7 @@ public final class Relay {
             "css", "text/css; charset=utf-8", "svg", "image/svg+xml", "png", "image/png",
             "json", "application/json", "webmanifest", "application/manifest+json", "gif", "image/gif");
 
+    private final AtomicInteger dropped = new AtomicInteger();
     private final ScoreBook book;
     private final Path webRoot;
     private final String staffKey;
@@ -142,12 +145,16 @@ public final class Relay {
         h.set("Access-Control-Allow-Origin", "*");
         ex.sendResponseHeaders(200, 0);
         BlockingQueue<String> queue = new LinkedBlockingQueue<>(256);
-        Consumer<Score> listener = s -> queue.offer(s.toJson());
+        Consumer<Score> listener = s -> {
+            if (!queue.offer(s.toJson())) {
+                dropped.incrementAndGet(); // a stalled screen skips frames; it reloads the full board on reconnect
+            }
+        };
         book.onAdd(listener);
         try (OutputStream out = ex.getResponseBody()) {
             out.write("retry: 2000\n\n".getBytes(StandardCharsets.UTF_8));
             out.flush();
-            while (true) {
+            while (!Thread.currentThread().isInterrupted()) {
                 String next = queue.poll(15, TimeUnit.SECONDS);
                 String frame = next == null ? ": ping\n\n" : "event: score\ndata: " + next + "\n\n";
                 out.write(frame.getBytes(StandardCharsets.UTF_8));
@@ -240,6 +247,7 @@ public final class Relay {
     }
 
     private static final class BodyTooLarge extends IOException {
+        @Serial
         private static final long serialVersionUID = 1L;
     }
 }

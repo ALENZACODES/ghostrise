@@ -1,0 +1,12 @@
+# Qodana Community for JVM (free JetBrains static analysis, built on IntelliJ IDEA inspections).
+# Run: qodana scan --linter qodana-jvm-community --within-docker=false
+version: "1.0"
+linter: qodana-jvm-community
+projectJDK: "21"
+profile:
+  name: qodana.recommended
+exclude:
+  - name: All
+    paths:
+      - media
+      - out
