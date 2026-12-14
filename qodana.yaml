@@ -1,6 +1,6 @@
 # Qodana Community for JVM (free JetBrains static analysis, built on IntelliJ IDEA inspections).
 # Run: qodana scan --linter qodana-jvm-community --within-docker=false
-# The same scan runs on every push: .github/workflows/qodana.yml
+# The same scan runs on every push when a QODANA_TOKEN secret is set: .github/workflows/qodana.yml
 version: "1.0"
 linter: qodana-jvm-community
 projectJDK: "21"

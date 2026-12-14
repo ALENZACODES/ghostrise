@@ -32,4 +32,16 @@ The first fixes were enough to clear the report. Two of them did not yet fix the
 
 `qodana.yaml` now adds the nine inspections that the project's IntelliJ IDEA profile turns on (`.idea/inspectionProfiles/Booth.xml`: resources left open, swallowed errors, unsafe locking, ignored return values) to the recommended set, and fails the run on any problem. `.github/workflows/qodana.yml` runs the same scan on every push when the repository has a `QODANA_TOKEN` secret from qodana.cloud, and lists the findings under the code scanning tab. Without the token the job skips the scan with a notice instead of failing. This repository has no token set, so the runs above are the local ones.
 
-The relay has grown since run 2 (station and staff keys, removing one score, forced writes, a list of files it will serve). Run 3, with the settings above, has not been recorded yet; its result goes here.
+The relay has grown since run 2 (station and staff keys, removing one score, forced writes, a list of files it will serve).
+
+## Run 3 (Dec 14 2026, settings above, build 2026.12.14-3): 1 problem, quality gate failed
+
+| Inspection | File | Line | Message |
+| --- | --- | --- | --- |
+| IgnoreResultOfCall | server/src/dev/skyflick/relay/ScoreBook.java | 75 | Result of 'FileChannel.write()' is ignored |
+
+The loop around the write already handled partial writes, so no score could be lost, but nothing checked that every byte of the line reached the file. `ScoreBook.write()` now adds up the bytes written and throws if the total does not match, so a short write shows up as a failed save instead of a silent half line.
+
+## Run 4 (same day, after the fix): 0 problems, quality gate passed
+
+Same command and settings, Qodana for JVM 2026.3.1 RC (build QDJVM-263.8789), qodana CLI 2026.3.3. The 45 relay tests still pass.

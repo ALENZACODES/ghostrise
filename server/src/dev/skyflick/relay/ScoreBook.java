@@ -71,8 +71,13 @@ public final class ScoreBook implements AutoCloseable {
 
     private void write(String text) throws IOException {
         ByteBuffer buf = ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
+        int expected = buf.remaining();
+        int written = 0;
         while (buf.hasRemaining()) {
-            log.write(buf);
+            written += log.write(buf);
+        }
+        if (written != expected) {
+            throw new IOException("short write to " + file + ": " + written + " of " + expected + " bytes");
         }
     }
 
