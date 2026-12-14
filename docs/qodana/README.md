@@ -1,6 +1,6 @@
 # Qodana runs on the booth relay
 
-Run history of Qodana Community for JVM on the Java booth relay, from the first scan to the current build (2026.12.14-4).
+Run history of Qodana Community for JVM on the Java booth relay, from the first scan to run 5 on build 2026.12.14-4. Build 2026.12.14-5 changes the JavaScript game only. The relay sources are the same files run 5 scanned, so no new run was needed for it.
 
 Tool: Qodana Community for JVM (linter `qodana-jvm-community`, Qodana for JVM 2026.3.1 RC, build QDJVM-263.8789), free Community plan, run natively with the qodana CLI 2026.3.3. Config: [qodana.yaml](../../qodana.yaml).
 
@@ -53,3 +53,7 @@ Recorded with the same command and settings, Qodana for JVM 2026.3.1 RC (build Q
 Build 2026.12.14-4 rewrote the persistence and synchronization paths (an event log with removal and clear-day records, a separate journal, and a test class for it), so the run 4 result no longer covered the relay. Run 5 scanned the new code with the same strict settings: the recommended profile plus the nine inspections from the project's Booth profile, and a fail threshold of zero. It reported 0 problems. Same tools: Qodana for JVM 2026.3.1 RC (build QDJVM-263.8789), qodana CLI 2026.3.3, run locally with `--within-docker=false`.
 
 The GitHub workflow still skips the scan with a notice because the repository has no Qodana Cloud token, so every result on this page is from a local run.
+
+## Run 6 (Dec 14 2026, build 2026.12.14-5): 0 problems, quality gate passed
+
+Same command, strict settings and tool versions as run 5, on the build that adds the ghost race, take-home codes and the turn log. The relay sources did not change in this build, so run 6 mainly confirms that the scan still passes on the current tree.
