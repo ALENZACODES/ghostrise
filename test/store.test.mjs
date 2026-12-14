@@ -511,3 +511,27 @@ test('a day clear removes the last-posted confirmation marker and preserves late
     assert.equal(Relay.confirmed(before.id), false);
   });
 });
+
+test('a run\'s pace is kept only as well-formed text, and a bad pace never costs the score', () => {
+  fresh('.pace');
+  const good = '0.' + Array(14).fill('a1').join('.');
+  Store._save([score('pace1', 500, { pace: good }), score('pace2', 400, { pace: [1, 2, 3] }), score('pace3', 300, { pace: 'nope' }), score('pace4', 200, { pace: good + '.zz' }), score('pace5', 100)]);
+  const byId = Object.fromEntries(Store.all().map(e => [e.id, e]));
+  assert.equal(byId.pace1.pace, good);
+  for (const id of ['pace2', 'pace3', 'pace4', 'pace5']) {
+    assert.ok(byId[id], id + ' is still on the board');
+    assert.equal('pace' in byId[id], false);
+  }
+});
+
+test('everything a station stores or uploads for a score is a flat value the relay can parse', async () => {
+  await withRelay('.flat', async () => {
+    const e = Store.add(run('SKY', 4321, { pace: '0.' + Array(14).fill('2s').join('.') }));
+    assert.equal(e.pace.split('.').length, 15);
+    const queued = JSON.parse(mem.get('skyflick.v1.scores.flat.pending'));
+    assert.equal(queued.length, 1);
+    for (const list of [queued, JSON.parse(mem.get('skyflick.v1.scores.flat'))]) {
+      for (const [field, value] of Object.entries(list[0])) assert.ok(['string', 'number'].includes(typeof value), field);
+    }
+  });
+});

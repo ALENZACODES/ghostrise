@@ -1,6 +1,6 @@
 // Local scores and the optional booth relay. One play window per browser profile;
 // use the relay when several play stations share a leaderboard.
-import { cleanName } from './rules.js';
+import { cleanName, isPace } from './rules.js';
 
 const BASE = 'skyflick.v1.scores';
 const LIVE = 'skyflick.v1.live';
@@ -36,6 +36,8 @@ function cleanList(list) {
     for (const [key, max] of [['acc', 100], ['rt', 60000], ['bestRt', 60000], ['combo', 10000], ['storms', 10000]]) {
       score[key] = Number.isFinite(e[key]) ? Math.max(0, Math.min(max, Math.floor(e[key]))) : 0;
     }
+    // The run's pace travels as text. Anything else in that field is dropped, and the score stays.
+    if (!isPace(score.pace)) delete score.pace;
     out.push(score);
   }
   return out;
