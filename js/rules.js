@@ -2,6 +2,8 @@
 // The game imports them and test/rules.test.mjs checks them with `node --test`.
 
 export const RUN_SECONDS = 45;
+// Change this when the playable course or scoring changes. Older runs remain in the archive.
+export const RULESET = 'sky-v2';
 export const STORM_PENALTY = 300;
 export const COMET_POINTS = 500;
 export const ANON = '???';
@@ -87,9 +89,9 @@ export function cleanName(raw) {
 }
 
 // ----- one sky for every pilot -----
-// A sky label (today's date, unless staff or a challenge link name one) decides where clouds and
-// storms appear, when storms arrive and how comets cross. Play never calls Math.random, so every
-// run on the same label meets the same sky and a board compares like with like.
+// A sky label (today's date, unless staff or a challenge link name one) sets each phase's spawn
+// sequence, storm schedule and comet routes. Targets still arrive as the pilot clears them.
+// It is a shared course, not a claim that different devices or inputs produce equal difficulty.
 
 export function cleanSky(raw) {
   return String(raw == null ? '' : raw).toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
@@ -118,14 +120,29 @@ export function seeded(seed) {
 
 export const SPOT_TRIES = 12;
 
-// The n-th cloud (or storm) of a sky: the places it may appear, as fractions of the play field in
-// the order the game tries them, and the direction it drifts. Every n has its own numbers, so a
-// pilot who pops faster or slower still meets the same n-th cloud.
+// Candidate anchors and drift for one numbered cloud. The game includes the phase in `kind`,
+// so clearing more FLICK clouds cannot change the TRACK or STORM sequence.
 export function skySpot(sky, kind, n) {
   const next = seeded(hash32(sky + '|' + kind + '|' + n));
   const tries = [];
   for (let i = 0; i < SPOT_TRIES; i++) tries.push([next(), next()]);
   return { tries, angle: next() * Math.PI * 2 };
+}
+
+// Choose an anchor using only the previous planned anchor of this phase and kind. Never use
+// the last click or moving targets here: those would give two pilots different spawn positions.
+// Targets can cross later; the hit test gives a happy cloud priority over an overlapping storm.
+export function skyPosition(spot, width, height, radius, previous = null) {
+  const top = 110, pad = radius * 1.6;
+  const from = previous || { x: width / 2, y: height / 2 };
+  let best = null, bestD = -1;
+  for (const [u, v] of spot.tries) {
+    const p = { x: pad + u * Math.max(0, width - pad * 2), y: top + pad + v * Math.max(0, height * 0.86 - top - pad * 2) };
+    const d = Math.hypot(p.x - from.x, p.y - from.y);
+    if (d > Math.min(width, height) * 0.28) return p;
+    if (d > bestD) { best = p; bestD = d; }
+  }
+  return best || { x: width / 2, y: height / 2 };
 }
 
 // Seconds at which storms arrive: the first as STORM begins, then one every 0.9 to 1.5 seconds.
@@ -181,8 +198,8 @@ export function paceAt(pace, t, run = RUN_SECONDS) {
 
 // Share of its final score that a steady flight holds at each sample: a pilot who pops a cloud
 // every 0.75 seconds at 500 ms and takes all four comets, scored by the rules above. It stands in
-// for a flight that arrived without samples (from another station through the relay, an older
-// build, or a challenge link that carries only a score). It is a model, not a recorded run.
+// for a flight that arrived without samples (an older build or a challenge link carrying only
+// a score). It is a model, not a recorded run.
 export const STEADY = steadyShape();
 function steadyShape() {
   const comets = [0.22, 0.5, 0.75, 0.9].map(part => part * RUN_SECONDS);
@@ -216,8 +233,9 @@ export function houseGhost() {
   return { name: 'NIM', score: NIM_PAR, pace: modelPace(NIM_PAR), recorded: false, house: true };
 }
 
-// Where a live score stands among the ghosts at second `t`. A ghost level with you stays ahead,
-// the same rule the board uses for ties, so the place at the end of a run is the board rank.
+// Where a live score stands among the captured ghosts at second `t`. Ties stay behind the
+// earlier ghost. The final place matches the board only while that saved field is unchanged;
+// a house or linked ghost race is its own contest, and later saves can move the board rank.
 export function raceAt(ghosts, t, score, run = RUN_SECONDS) {
   let place = 1, chase = null, chaseAt = Infinity, behind = null, behindAt = -1;
   for (const ghost of ghosts) {
@@ -272,17 +290,20 @@ export function flightTip(flick, track, storm, combo) {
   return 'Flick tip: move first and click as you arrive. Steady beats frantic.';
 }
 
-// `track` and `storm` are { hits, shots } for their phase; `storm` also has stormHits and dodged.
+// `track` and `storm` are { hits, shots, entered } for their phase; `storm` also has stormHits
+// and dodged. Entering a phase with no shots is different from ending before it begins.
 export function flightReport({ flickMs, track, storm, combo }) {
   const flick = flickPips(flickMs);
   const tracked = trackPips(track.hits, track.shots);
   const stormy = stormPips(storm.stormHits, storm.hits, storm.shots);
+  const trackEntered = track.entered ?? track.shots > 0;
+  const stormEntered = storm.entered ?? (storm.shots > 0 || storm.dodged > 0 || storm.stormHits > 0);
   return {
     flick: { pips: flick, line: flickMs > 0 ? flickMs + ' ms median' : 'no timed flicks' },
-    track: { pips: tracked, line: track.shots ? accuracy(track.hits, track.shots) + '% of shots landed' : 'phase not flown' },
+    track: { pips: tracked, line: track.shots ? accuracy(track.hits, track.shots) + '% of shots landed' : trackEntered ? 'no shots taken' : 'phase not flown' },
     storm: {
       pips: stormy,
-      line: storm.shots ? storm.stormHits + (storm.stormHits === 1 ? ' storm hit, ' : ' storms hit, ') + storm.dodged + ' dodged' : 'phase not flown'
+      line: storm.shots ? storm.stormHits + (storm.stormHits === 1 ? ' storm hit, ' : ' storms hit, ') + storm.dodged + ' dodged' : stormEntered ? storm.dodged + ' dodged; no shots' : 'phase not flown'
     },
     tip: flightTip(flick, tracked, stormy, combo)
   };

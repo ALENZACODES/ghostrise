@@ -5,6 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { qrMatrix, qrCapacity } from '../js/qr.js';
+import { ghostCode, readGhost, PACE_POINTS, RULESET } from '../js/rules.js';
+import { HOME } from '../js/build.js';
 
 // Published table values for versions 1 to 10 (ISO/IEC 18004), kept apart from the ones in js/qr.js.
 const TOTAL = [26, 44, 70, 100, 134, 172, 196, 242, 292, 346];
@@ -97,7 +99,7 @@ function read(grid) {
   return { version, level, mask, text: new TextDecoder().decode(new Uint8Array(bytes)) };
 }
 
-const LINK = 'https://alenza.dev/skyflick/?sky=2026-12-14&ghost=SKY.l2m.c.1c.3n.6y.b6.gn.mm.s3.yo.15e.1b9.1ia.1p8.1wj';
+const LINK = HOME + '?sky=2026-12-14&rules=' + RULESET + '&ghost=SKY.l2m.c.1c.3n.6y.b6.gn.mm.s3.yo.15e.1b9.1ia.1p8.1wj';
 
 test('a take-home link reads back exactly, at both error-correction levels', () => {
   for (const level of ['M', 'L']) {
@@ -105,6 +107,16 @@ test('a take-home link reads back exactly, at both error-correction levels', () 
     assert.equal(back.text, LINK);
     assert.equal(back.level, level);
   }
+});
+
+test('a maximum-length sky and largest supported score fit a versioned take-home code', () => {
+  const code = ghostCode('SKY', 1000000, Array(PACE_POINTS).fill(1000000));
+  const link = HOME + '?sky=ABCDEFGHIJKLMNOP&rules=' + RULESET + '&ghost=' + code;
+  assert.ok(new TextEncoder().encode(link).length <= qrCapacity(10, 'M'));
+  const decoded = new URL(read(qrMatrix(link, 'M')).text);
+  assert.equal(decoded.searchParams.get('rules'), RULESET);
+  assert.equal(decoded.searchParams.get('sky'), 'ABCDEFGHIJKLMNOP');
+  assert.equal(readGhost(decoded.searchParams.get('ghost')).score, 1000000);
 });
 
 test('texts of every length up to the limit read back, across all ten versions', () => {
@@ -164,3 +176,4 @@ test('the same text always gives the same code', () => {
   assert.deepEqual(qrMatrix(LINK), qrMatrix(LINK));
   assert.notDeepEqual(qrMatrix(LINK), qrMatrix(LINK + '0'));
 });
+

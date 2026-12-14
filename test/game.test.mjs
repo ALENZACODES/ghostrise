@@ -16,10 +16,10 @@ const NOON = new Date(2026, 11, 14, 12).getTime(); // the stepped clock starts a
 let games = 0;
 
 function game({ search = '?booth', seed = 19, board = [] } = {}) {
-  let now = 0, frame = null;
+  let now = 0, frame = null, day = TODAY;
   const windowEvents = new Map(), documentEvents = new Map(), canvasEvents = new Map();
-  const scores = board.map((entry, i) => ({ acc: 90, rt: 400, bestRt: 300, combo: 10, storms: 0, ...entry, id: 'seed' + i, day: TODAY, ts: -1000 + i }));
-  const messages = [], sounds = [];
+  const scores = board.map((entry, i) => ({ acc: 90, rt: 400, bestRt: 300, combo: 10, storms: 0, sky: TODAY, rules: rules.RULESET, ...entry, id: 'seed' + i, day: entry.day ?? TODAY, ts: -1000 + i }));
+  const messages = [], sounds = [], drawn = [];
   const on = (events, type, fn) => {
     if (!events.has(type)) events.set(type, []);
     events.get(type).push(fn);
@@ -40,18 +40,18 @@ function game({ search = '?booth', seed = 19, board = [] } = {}) {
     addEventListener: (type, fn) => on(documentEvents, type, fn),
     querySelector: () => null
   };
-  const today = () => TODAY;
-  const top = (day = today(), count = 10) => scores.filter(s => s.day === day)
+  const today = () => day;
+  const top = (day = today(), count = 10, context = null) => scores.filter(s => s.day === day && (!context || s.sky === context.sky && s.rules === context.rules))
     .sort((a, b) => b.score - a.score || a.ts - b.ts).slice(0, count);
   const store = {
     ns: '', persistent: true,
     all: () => scores,
     top,
-    rankOf: entry => top(entry.day, Infinity).findIndex(s => s.id === entry.id) + 1,
-    rankFor: score => top(today(), Infinity).filter(s => s.score >= score).length + 1,
-    countDay: day => top(day, Infinity).length,
+    rankOf: entry => top(entry.day, Infinity, entry.sky && entry.rules ? entry : null).findIndex(s => s.id === entry.id) + 1,
+    rankFor: (score, day = today(), context = null) => top(day, Infinity, context).filter(s => s.score >= score).length + 1,
+    countDay: (day = today(), context = null) => top(day, Infinity, context).length,
     add(entry) {
-      const saved = { ...entry, id: 'test' + scores.length, day: today(), ts: now };
+      const saved = { ...entry, id: 'test' + scores.length, day: entry.day || today(), ts: now };
       scores.push(saved);
       return saved;
     }
@@ -64,6 +64,7 @@ function game({ search = '?booth', seed = 19, board = [] } = {}) {
   const art = new Proxy({
     C: new Proxy({}, { get: () => '#ffffff' }),
     fit: (_ctx, _text, size) => size,
+    text: (_ctx, text) => drawn.push(String(text)),
     MIN_TEXT: 12, FONT: 'sans-serif'
   }, { get: (target, key) => key in target ? target[key] : () => {} });
   const math = Object.create(Math);
@@ -136,9 +137,14 @@ function game({ search = '?booth', seed = 19, board = [] } = {}) {
     assert.equal(k.state, 'results');
   }
   return {
-    k, scores, sounds, messages, turns, tick, pointer, press, hit, start, finishByIdle, flyOut, key, save,
+    k, scores, sounds, messages, drawn, turns, tick, pointer, press, hit, start, finishByIdle, flyOut, key, save,
     now: () => now,
     jumpWithoutFrame: ms => { now += ms; },
+    setDay: next => { day = next; },
+    resize(width, height) {
+      sandbox.innerWidth = width; sandbox.innerHeight = height;
+      emit(windowEvents, 'resize');
+    },
     hide() {
       document.hidden = true;
       emit(documentEvents, 'visibilitychange');
@@ -278,6 +284,56 @@ test('a sky named in the link replaces today\'s, for every station opened with i
   assert.equal(game().k.sky, TODAY);
 });
 
+test('each phase keeps the same anchors and initial drift despite different hit timing and click positions', () => {
+  const flight = (wait, offset) => {
+    const g = game({ search: '?sky=FINALS', seed: wait });
+    g.start();
+    const seen = [new Map(), new Map(), new Map()], storms = new Map();
+    while (g.k.state === 'play' && g.k.g.t < 44) {
+      const run = g.k.g;
+      for (const cloud of run.targets) {
+        if (cloud.kind === 'comet') continue;
+        const list = cloud.kind === 'storm' ? storms : seen[cloud.phase];
+        if (!list.has(cloud.number)) list.set(cloud.number, [cloud.anchor.x, cloud.anchor.y, cloud.vx, cloud.vy]);
+      }
+      const puff = run.targets.find(o => o.kind === 'puff' && (run.t - o.born) * 1000 >= wait);
+      if (puff) g.pointer(puff.x + puff.r * offset, puff.y);
+      g.tick(25);
+    }
+    assert.ok(seen.every(phase => phase.size >= 6));
+    assert.ok(storms.size >= 6);
+    return [...seen, storms].map(phase => Array.from({ length: 6 }, (_, i) => phase.get(i)));
+  };
+  assert.deepEqual(flight(700, -0.3), flight(150, 0.3));
+});
+
+test('resizing during play cancels the changed field without putting it on the board', () => {
+  const g = game();
+  g.start();
+  g.hit();
+  g.resize(1600, 900);
+  assert.equal(g.k.state, 'attract');
+  assert.equal(g.k.g, null);
+  assert.equal(g.scores.length, 0);
+  assert.equal(g.turns.all()[0].out, 'resized');
+  assert.equal(g.messages.at(-1).off, true);
+  assert.equal(g.messages.at(-1).sky, TODAY);
+  assert.equal(g.messages.at(-1).rules, rules.RULESET);
+});
+
+test('a fullscreen size change during the countdown is allowed before any targets appear', () => {
+  const g = game();
+  g.k.start();
+  g.tick(300);
+  g.resize(1600, 900);
+  assert.equal(g.k.state, 'play');
+  assert.equal(g.k.g.targets.length, 0);
+  g.tick(2200);
+  assert.equal(g.k.state, 'play');
+  assert.equal(g.k.g.targets[0].kind, 'puff');
+  assert.equal(g.turns.all().length, 0);
+});
+
 test('storms and comets come from the sky too: two runs see the same schedule', () => {
   const flight = seed => {
     const g = game({ search: '', seed }); // outside booth mode a quiet pilot is not sent home
@@ -332,6 +388,47 @@ test('the next pilot races that run as a recorded ghost', () => {
   assert.equal(field[0].pace.at(-1), g.scores[0].score);
 });
 
+test('the game races and ranks only the selected sky and course revision', () => {
+  const g = game({ search: '?booth&sky=FINALS', board: [
+    { name: 'OLD', score: 900000, sky: 'FINALS', rules: 'sky-v1' },
+    { name: 'DAY', score: 800000 },
+    { name: 'ARC', score: 700000, sky: undefined, rules: undefined },
+    { name: 'NEW', score: 1, sky: 'FINALS' }
+  ] });
+  g.start();
+  assert.deepEqual(names(g), ['NEW']);
+  g.hit();
+  g.tick(10001);
+  g.tick(700);
+  assert.ok(g.drawn.some(text => text.includes('#1 OF 2 ON THIS SKY')));
+  g.save('SKY');
+  assert.equal(g.k.lastEntry.sky, 'FINALS');
+  assert.equal(g.k.lastEntry.rules, rules.RULESET);
+  assert.equal(g.k.Store.rankOf(g.k.lastEntry), 1);
+  assert.equal(g.scores.length, 5, 'other skies and older records remain in the archive');
+  assert.ok(g.messages.every(message => message.sky === 'FINALS' && message.rules === rules.RULESET));
+  assert.deepEqual({ ...g.k.Relay.context() }, { sky: 'FINALS', rules: rules.RULESET });
+});
+
+test('a flight crossing midnight keeps its start day and sky, then the next flight uses the new day', () => {
+  const g = game();
+  g.start();
+  g.hit();
+  g.setDay('2026-12-15');
+  g.tick(10001);
+  g.tick(700);
+  g.save('SKY');
+  assert.equal(g.k.lastEntry.day, TODAY);
+  assert.equal(g.k.lastEntry.sky, TODAY);
+  assert.equal(g.k.Store.rankOf(g.k.lastEntry), 1);
+  assert.equal(g.messages.filter(message => message.end).at(-1).day, TODAY);
+  g.tick(700);
+  g.press('NEXT PILOT');
+  assert.equal(g.k.g.day, '2026-12-15');
+  assert.equal(g.k.g.sky, '2026-12-15');
+  assert.equal(g.k.g.mode, 'house');
+});
+
 test('a race starts at the back, calls places only after three seconds and ends on the board rank', () => {
   // Two ghosts that scored everything in their first seconds, and one nobody will catch.
   const early = score => rules.packPace(Array(rules.PACE_POINTS).fill(score));
@@ -362,7 +459,7 @@ test('a race starts at the back, calls places only after three seconds and ends 
 test('a challenge link races one ghost on the link\'s sky; a booth station ignores it', () => {
   const pace = rules.closePace([100, 400, 900, 1500], 2100);
   const code = rules.ghostCode('JET', 2100, pace);
-  const g = game({ search: '?sky=2026-12-01&ghost=' + code });
+  const g = game({ search: '?sky=2026-12-01&rules=' + rules.RULESET + '&ghost=' + code });
   g.start();
   assert.equal(g.k.g.mode, 'duel');
   assert.equal(g.k.g.sky, '2026-12-01');
@@ -382,6 +479,33 @@ test('a challenge link races one ghost on the link\'s sky; a booth station ignor
   assert.equal(older.k.g.field[0].recorded, false);
 });
 
+test('an unversioned, changed-course or damaged recorded ghost is declined with a visible notice', () => {
+  const code = rules.ghostCode('JET', 2100, rules.modelPace(2100));
+  for (const query of ['ghost=' + code, 'rules=sky-v1&ghost=' + code, 'rules=' + rules.RULESET + '&ghost=broken']) {
+    const g = game({ search: '?sky=FINALS&' + query });
+    g.tick(16);
+    assert.ok(g.drawn.some(text => /Ghost unavailable for this course/.test(text)));
+    g.start();
+    assert.equal(g.k.g.mode, 'house');
+    assert.deepEqual(names(g), ['NIM']);
+  }
+  const missingSky = game({ search: '?rules=' + rules.RULESET + '&ghost=' + code });
+  missingSky.start();
+  assert.equal(missingSky.k.g.mode, 'house', 'a recorded ghost must name its sky');
+});
+
+test('a score-only challenge is labelled as a model pace in the game and live messages', () => {
+  const g = game({ search: '?beat=5000&by=kat' });
+  g.tick(16);
+  assert.ok(g.drawn.some(text => /model pace to that score/.test(text)));
+  g.start();
+  g.flyOut();
+  assert.equal(g.k.race.label, "KAT'S MODEL PACE");
+  const raced = g.messages.filter(message => message.rival === 'KAT');
+  assert.ok(raced.length > 0);
+  assert.ok(raced.every(message => message.model === true));
+});
+
 test('the results carry a flight report and a take-home link that reads back as this run', () => {
   const g = game();
   g.start();
@@ -393,13 +517,26 @@ test('the results carry a flight report and a take-home link that reads back as 
   for (const phase of [report.flick, report.track, report.storm]) assert.ok(phase.pips >= 1 && phase.pips <= 5);
   assert.ok(report.tip.length > 10);
   g.save('SKY');
-  assert.ok(g.k.link.startsWith(HOME + '?sky=' + TODAY + '&ghost='));
+  assert.ok(g.k.link.startsWith(HOME + '?sky=' + TODAY + '&rules=' + rules.RULESET + '&ghost='));
+  assert.equal(new URL(g.k.link).searchParams.get('rules'), rules.RULESET);
   const ghost = rules.readGhost(new URL(g.k.link).searchParams.get('ghost'));
   assert.equal(ghost.name, 'SKY');
   assert.equal(ghost.score, g.scores[0].score);
   assert.ok(qrMatrix(g.k.link), 'the link fits the code drawn on the results screen');
   g.tick(100); // one frame of the results screen with the code on it
   assert.equal(g.k.state, 'results');
+});
+
+test('the real loop reports reached phases with no shots separately from unplayed phases', () => {
+  const g = game({ search: '' });
+  g.start();
+  g.hit();
+  while (g.k.state === 'play') g.tick(100);
+  assert.equal(g.k.state, 'entry');
+  assert.equal(g.k.report.track.line, 'no shots taken');
+  assert.match(g.k.report.storm.line, /^\d+ dodged; no shots$/);
+  assert.equal(g.k.report.track.pips, 0);
+  assert.equal(g.k.report.storm.pips, 0);
 });
 
 // ----- booth turn log -----
@@ -463,3 +600,4 @@ test('the same initials on two saves in a row are marked as a likely replay, wit
   g.tick(21000);
   assert.deepEqual(g.turns.all().map(t => [t.out, t.repeat, t.again]), [['saved', false, true], ['saved', true, true], ['saved', false, false]]);
 });
+

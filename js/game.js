@@ -16,8 +16,12 @@ const CAPTURE = params.has('capture'); // frame-stepped mode used to record the 
 const AUTOMATED = SOAK || CAPTURE || navigator.webdriver === true;
 const NO_QR = params.has('noqr');          // staff: hide the take-home code when the line has to move
 const SKY = R.cleanSky(params.get('sky')); // staff or a challenge link can name the sky; otherwise it is today's
-// A challenge link brings one ghost to race. A booth station ignores it: its ghosts are today's pilots.
-const LINKED = BOOTH ? null : R.readGhost(params.get('ghost')) || R.friendGhost(params.get('beat'), params.get('by'));
+// Recorded ghosts belong to one course revision. An older link must not race a changed course
+// under a promise of identical rules. Score-only links remain an explicitly modelled benchmark.
+const LINK_GHOST = SKY && params.get('rules') === R.RULESET ? R.readGhost(params.get('ghost')) : null;
+const LINK_NOTICE = !BOOTH && params.has('ghost') && !LINK_GHOST ? 'Ghost unavailable for this course. Start a fresh run.' : '';
+// A booth station ignores linked ghosts: it races this course's saved pilots.
+const LINKED = BOOTH ? null : LINK_GHOST || (!params.has('ghost') ? R.friendGhost(params.get('beat'), params.get('by')) : null);
 const RUN = SOAK && params.get('run') ? Math.max(5, +params.get('run')) : R.RUN_SECONDS;
 if (SOAK) { Store.ns = '.soak'; Turns.ns = '.soak'; }
 else if (CAPTURE) { Store.ns = '.capture'; Turns.ns = '.capture'; }
@@ -39,6 +43,7 @@ const RACE_FROM = RUN / R.PACE_POINTS; // seconds of play before places are call
 
 let W = 0, H = 0, DPR = 1, S = 1, NARROW = false;
 function resize() {
+  const changed = W > 0 && (W !== window.innerWidth || H !== window.innerHeight);
   DPR = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
@@ -46,6 +51,13 @@ function resize() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   S = Math.min(W, H) / 800;
   NARROW = W < 560;
+  // Fullscreen can resize during the countdown. Once play begins, changing the field would
+  // move targets and change their size, so release the station without saving that attempt.
+  if (changed && state === 'play' && g && g.t >= 0) {
+    if (turn) turn.out = 'resized';
+    toAttract();
+    toast = { txt: 'Window changed. Start a fresh run.', t: 4 };
+  }
 }
 addEventListener('resize', resize);
 resize();
@@ -71,19 +83,21 @@ function setState(s) { state = s; stateT = 0; lastInput = realT; buttons = []; }
 // of the screen that has only just appeared.
 const locked = () => (state === 'entry' || state === 'results') && stateT < LOCK;
 const skyNow = () => SKY || today();
+const boardContext = (sky = skyNow()) => ({ sky, rules: R.RULESET });
+Relay.context = () => boardContext(g ? g.sky : skyNow());
 
 function newRun() {
   const sky = skyNow();
   g = {
     t: 0, score: 0, combo: 0, maxCombo: 0, hits: 0, shots: 0, flick: [],
-    targets: [], phase: -1, lastPos: { x: W / 2, y: H / 2 }, lastSpawn: { x: W / 2, y: H / 2 },
-    misses: 0, stormHits: 0, dodged: 0, by: [0, 1, 2].map(() => ({ shots: 0, hits: 0 })),
+    targets: [], phase: -1,
+    misses: 0, stormHits: 0, dodged: 0, by: [0, 1, 2].map(() => ({ shots: 0, hits: 0, entered: false })),
     comets: [RUN * 0.22, RUN * 0.5, RUN * 0.75, RUN * 0.9], cometN: 0, seed: 0, lastTick: -1, liveAt: -1,
-    sky, spawned: { puff: 0, storm: 0 }, storms: R.skyStorms(sky, RUN),
+    sky, day: today(), spawned: { puff: [0, 0, 0], storm: [0, 0, 0] }, anchors: { puff: [null, null, null], storm: [null, null, null] }, storms: R.skyStorms(sky, RUN),
     pace: [], field: [], mode: 'house', race: null, raceT: -1, raceScore: -1, bestPlace: Infinity, chip: null, passAt: -9
   };
-  // Every pilot on today's board flies along as a ghost. An empty board leaves Nim to set a pace.
-  const ghosts = LINKED ? [LINKED] : Store.top(today(), Infinity).map(R.ghostOf);
+  // Race only this sky and course revision. Older records stay in the archive.
+  const ghosts = LINKED ? [LINKED] : Store.top(g.day, Infinity, boardContext(sky)).map(R.ghostOf);
   g.mode = LINKED ? 'duel' : ghosts.length ? 'field' : 'house';
   g.field = ghosts.length ? ghosts : [R.houseGhost()];
   parts = []; floats = []; rings = [];
@@ -92,34 +106,18 @@ function newRun() {
 const R0 = () => Math.max(coarse ? 34 : 26, 40 * S);
 const mult = () => R.multFor(g.combo);
 // A lone rival in words: the host, a friend from an older link, or a named ghost.
-const ghostWords = gh => gh.house ? 'Nim' : gh.unnamed ? "your friend's ghost" : gh.name + "'s ghost";
-const ghostLabel = gh => gh.house ? 'NIM' : gh.unnamed ? "YOUR FRIEND'S GHOST" : gh.name + "'S GHOST";
-
-// Where the n-th cloud goes. The sky lists the same spots for every pilot; the game takes the first
-// that is clear of what is on screen and a real flick away. In FLICK that distance is measured from
-// the last cloud's own spot, so the choice does not depend on where a pilot happened to click.
-function spawnPos(spot, r) {
-  const top = 110, pad = r * 1.6;
-  const from = g.phase === 0 ? g.lastSpawn : g.lastPos;
-  let best = null, bestD = -1;
-  for (const [u, v] of spot.tries) {
-    const p = { x: pad + u * (W - pad * 2), y: top + pad + v * (H * 0.86 - top - pad * 2) };
-    const d = Math.hypot(p.x - from.x, p.y - from.y);
-    const clear = g.targets.every(o => o.kind === 'comet' || Math.hypot(o.x - p.x, o.y - p.y) > (o.r + r) * 1.4);
-    if (clear && d > Math.min(W, H) * 0.28) return p;
-    if (clear && d > bestD) { best = p; bestD = d; }
-  }
-  return best || { x: W / 2, y: H / 2 };
-}
+const ghostWords = gh => gh.house ? 'Nim' : !gh.recorded ? (gh.unnamed ? "your friend's model pace" : gh.name + "'s model pace") : gh.name + "'s ghost";
+const ghostLabel = gh => gh.house ? 'NIM' : !gh.recorded ? (gh.unnamed ? "YOUR FRIEND'S MODEL PACE" : gh.name + "'S MODEL PACE") : gh.name + "'S GHOST";
 
 function spawn(kind, opts = {}) {
   const r = (opts.r || 1) * R0();
-  const spot = R.skySpot(g.sky, kind, g.spawned[kind]++);
-  const p = spawnPos(spot, r);
-  if (kind === 'puff') g.lastSpawn = p;
+  const phase = Math.max(0, g.phase), number = g.spawned[kind][phase]++;
+  const spot = R.skySpot(g.sky, kind + '-' + phase, number);
+  const p = R.skyPosition(spot, W, H, r, g.anchors[kind][phase]);
+  g.anchors[kind][phase] = p;
   const sp = (opts.speed || 0) * S;
   const life = opts.life || 1.5;
-  g.targets.push({ kind, x: p.x, y: p.y, r, vx: Math.cos(spot.angle) * sp, vy: Math.sin(spot.angle) * sp, born: g.t, life, max: life, seed: g.seed++, hue: opts.hue || 0 });
+  g.targets.push({ kind, x: p.x, y: p.y, r, vx: Math.cos(spot.angle) * sp, vy: Math.sin(spot.angle) * sp, born: g.t, life, max: life, seed: g.seed++, hue: opts.hue || 0, phase, number, anchor: p });
 }
 
 const events = [];
@@ -242,7 +240,6 @@ function shoot(x, y, ts) {
   }
   rings.push({ x, y, r: hit.r, life: 0.35, color: hit.kind === 'comet' ? C.gold : C.cyan });
   g.score += pts;
-  g.lastPos = { x, y };
   if (mult() > prevMult) { Sfx.multUp(); ev('mult'); banner = { txt: 'x' + mult() + ' COMBO', sub: '', t: 0, dur: 0.9, small: true }; }
 }
 
@@ -271,15 +268,16 @@ function updateRace() {
 // The one line under the score: who this pilot is racing right now. A phone gets the short form.
 function raceChip(short) {
   const r = g.race, solo = g.field.length === 1 ? g.field[0] : null;
+  const name = ghost => ghost.name + (!ghost.recorded && !ghost.house ? ' MODEL' : '');
   if (g.chip) return { txt: g.chip.txt, color: C.mint };
-  if (!r) return { txt: solo ? (solo.house ? 'NIM SETS THE PACE' : 'RACING ' + solo.name) : num(g.field.length) + (short ? ' GHOSTS' : ' GHOSTS IN YOUR RACE'), color: C.sky };
+  if (!r) return { txt: solo ? (solo.house ? 'NIM SETS THE PACE' : 'RACING ' + name(solo)) : num(g.field.length) + (short ? ' GHOSTS' : ' GHOSTS IN YOUR RACE'), color: C.sky };
   if (solo) {
-    if (short) return r.chase ? { txt: solo.name + ' +' + num(r.gap), color: C.pink } : { txt: 'AHEAD +' + num(r.lead), color: C.mint };
-    return r.chase ? { txt: solo.name + ' LEADS BY ' + num(r.gap), color: C.pink } : { txt: 'AHEAD OF ' + solo.name + ' BY ' + num(r.lead), color: C.mint };
+    if (short) return r.chase ? { txt: name(solo) + ' +' + num(r.gap), color: C.pink } : { txt: 'AHEAD +' + num(r.lead), color: C.mint };
+    return r.chase ? { txt: name(solo) + ' LEADS BY ' + num(r.gap), color: C.pink } : { txt: 'AHEAD OF ' + name(solo) + ' BY ' + num(r.lead), color: C.mint };
   }
-  if (short) return r.chase ? { txt: '#' + r.place + '/' + r.of + '  ' + r.chase.name + ' -' + num(r.gap), color: C.white } : { txt: '#1/' + r.of + '  LEAD +' + num(r.lead), color: C.gold };
+  if (short) return r.chase ? { txt: '#' + r.place + '/' + r.of + '  ' + name(r.chase) + ' -' + num(r.gap), color: C.white } : { txt: '#1/' + r.of + '  LEAD +' + num(r.lead), color: C.gold };
   const place = '#' + num(r.place) + ' OF ' + num(r.of) + '  ';
-  return r.chase ? { txt: place + 'CHASING ' + r.chase.name + ' -' + num(r.gap), color: C.white } : { txt: place + 'LEADING BY ' + num(r.lead), color: C.gold };
+  return r.chase ? { txt: place + 'CHASING ' + name(r.chase) + ' -' + num(r.gap), color: C.white } : { txt: place + 'LEADING BY ' + num(r.lead), color: C.gold };
 }
 
 // What the second screen needs to show the chase.
@@ -287,7 +285,7 @@ function raceLive() {
   const r = g.race;
   if (!r) return { place: 0, rival: '' };
   const rival = r.chase || r.behind;
-  return { place: g.mode === 'field' ? r.place : 0, of: r.of, rival: rival ? rival.name : '', ahead: !r.chase, gap: r.chase ? r.gap : r.lead };
+  return { place: g.mode === 'field' ? r.place : 0, of: r.of, rival: rival ? rival.name : '', ahead: !r.chase, gap: r.chase ? r.gap : r.lead, model: rival ? !rival.recorded && !rival.house : false };
 }
 
 // ----- booth turns -----
@@ -317,12 +315,13 @@ function startCountdown() {
 }
 // Back to the title for the next fan: nothing of the last player stays behind.
 function toAttract() {
+  const context = boardContext(g ? g.sky : skyNow()), day = g ? g.day : today();
   closeTurn(false);
   setState('attract'); Sfx.stopMusic(); g = null;
   slow = 0; shake = 0; flash = 0; banner = null;
   initials = [' ', ' ', ' ']; slot = 0; lastEntry = null;
   lastRace = null; lastReport = null; lastLink = '';
-  live({ off: true });
+  live({ off: true, day, ...context });
 }
 
 // A hidden play screen cannot be an active booth turn. Discard that unfinished run and stop the
@@ -338,7 +337,7 @@ document.addEventListener('visibilitychange', () => {
 function endRun() {
   Sfx.stopMusic();
   g.targets = [];
-  live({ end: true, score: g.score });
+  live({ end: true, score: g.score, day: g.day, ...boardContext(g.sky) });
   if (g.hits === 0) { // nothing to put on the board
     if (turn && g.shots > 0) turn.out = 'no-hits';
     toast = { txt: 'No clouds popped. ' + TAP + ' to try again.', t: 3 };
@@ -350,7 +349,7 @@ function endRun() {
   const pace = R.closePace(g.pace, g.score);
   g.result = {
     score: g.score, acc: R.accuracy(g.hits, g.shots), rt: flick.median, bestRt: flick.fastest, combo: g.maxCombo,
-    storms: g.stormHits, hits: g.hits, shots: g.shots, pace: R.packPace(pace)
+    storms: g.stormHits, hits: g.hits, shots: g.shots, pace: R.packPace(pace), day: g.day, ...boardContext(g.sky)
   };
   lastReport = R.flightReport({ flickMs: flick.median, track: g.by[1], storm: { ...g.by[2], stormHits: g.stormHits, dodged: g.dodged }, combo: g.maxCombo });
   const end = R.raceAt(g.field, RUN, g.score, RUN);
@@ -367,7 +366,7 @@ function endRun() {
 // code, or this page for a link the player copies.
 function challengeLink(base) {
   const pace = R.unpackPace(lastEntry.pace) || R.modelPace(lastEntry.score);
-  return base + '?sky=' + g.sky + '&ghost=' + R.ghostCode(lastEntry.name, lastEntry.score, pace);
+  return base + '?sky=' + g.sky + '&rules=' + R.RULESET + '&ghost=' + R.ghostCode(lastEntry.name, lastEntry.score, pace);
 }
 function submitEntry(name) {
   lastEntry = Store.add({ name: R.cleanName(name || initials.join('')), ...g.result });
@@ -379,7 +378,7 @@ function submitEntry(name) {
   prevName = lastEntry.name; // compared with the next save only; never shown, never stored
   lastLink = challengeLink(HOME);
   setState('results');
-  if (Store.rankOf(lastEntry) === 1 && Store.countDay() > 1) { Sfx.comet(); burst(W / 2, H * 0.3, C.gold, 60, 2); }
+  if (Store.rankOf(lastEntry) === 1 && Store.countDay(g.day, boardContext(g.sky)) > 1) { Sfx.comet(); burst(W / 2, H * 0.3, C.gold, 60, 2); }
 }
 
 // ----- update -----
@@ -408,7 +407,7 @@ function updatePlay(dt) {
   g.t = (frameNow - g.startedAt) / 1000 - 2.4;
   if (realT - g.liveAt >= 0.2) { // the leaderboard screen follows the run as it happens
     g.liveAt = realT;
-    live({ score: g.score, left: Math.max(0, RUN - Math.max(0, g.t)), run: RUN, phase: g.t < 0 ? -1 : Math.max(0, g.phase), combo: g.combo, mult: mult(), ...raceLive() });
+    live({ score: g.score, left: Math.max(0, RUN - Math.max(0, g.t)), run: RUN, phase: g.t < 0 ? -1 : Math.max(0, g.phase), combo: g.combo, mult: mult(), day: g.day, ...boardContext(g.sky), ...raceLive() });
   }
   if (before < 0) {
     const b = Math.ceil(-before), a = Math.ceil(-g.t);
@@ -433,6 +432,7 @@ function updatePlay(dt) {
   // The pace: the score at every fifteenth of the run, kept with the result for later pilots to race.
   while (g.pace.length < R.PACE_POINTS && g.t >= (g.pace.length + 1) * RUN / R.PACE_POINTS) g.pace.push(g.score);
   if (g.t >= RUN) { endRun(); return; }
+  g.by[ph].entered = true;
   updateRace();
 
   // move + expire
@@ -452,10 +452,10 @@ function updatePlay(dt) {
   }
   g.targets = g.targets.filter(o => !gone(o));
 
-  // What appears next comes from the sky, never from chance: the same for every pilot today.
+  // A numbered sequence in each phase. Timing still follows the pilot's hits and target expiry.
   const puffs = g.targets.filter(o => o.kind === 'puff').length;
   if (ph === 0 && puffs < 1) spawn('puff', { life: 1.6 });
-  if (ph === 1 && puffs < 2) spawn('puff', { life: 2.3, r: 0.85, speed: 150 + g.t * 2, hue: 1 });
+  if (ph === 1 && puffs < 2) spawn('puff', { life: 2.3, r: 0.85, speed: 190, hue: 1 });
   if (ph === 2) {
     if (puffs < 2) spawn('puff', { life: 2.0, r: 0.9, speed: 90 });
     while (g.storms.length && g.storms[0] < g.t - 0.5) g.storms.shift(); // a stalled frame skips the storms it slept through
@@ -611,8 +611,8 @@ function drawBanner() {
 
 function drawBoard(x, y, w, rows, title) {
   A.text(ctx, title, x + w / 2, y, 20, C.gold);
-  const list = Store.top(today(), rows);
-  if (!list.length) { A.text(ctx, 'No flights yet today. Be the first.', x + w / 2, y + 40, A.fit(ctx, 'No flights yet today. Be the first.', 18, w, '700'), C.sky, 'center', null, '700'); return; }
+  const list = Store.top(g ? g.day : today(), rows, boardContext(g ? g.sky : skyNow()));
+  if (!list.length) { A.text(ctx, 'No flights on this sky yet. Be the first.', x + w / 2, y + 40, A.fit(ctx, 'No flights on this sky yet. Be the first.', 18, w, '700'), C.sky, 'center', null, '700'); return; }
   list.forEach((e, i) => {
     const yy = y + 36 + i * 32, me = lastEntry && e.id === lastEntry.id;
     if (me) { ctx.fillStyle = 'rgba(255,210,63,0.18)'; A.roundRect(ctx, x, yy - 14, w, 28, 8); ctx.fill(); }
@@ -641,9 +641,11 @@ function drawStaffLine() {
 
 // Who is in the race, said once on the title screen.
 function raceInvite() {
-  if (LINKED) return (LINKED.unnamed ? 'A friend' : LINKED.name) + ' flew ' + num(LINKED.score) + ' on this sky. Race the ghost.';
-  const flights = Store.countDay();
-  if (!flights) return 'First flight of the day. Nim sets the pace.';
+  if (LINK_NOTICE) return LINK_NOTICE;
+  if (LINKED) return LINKED.recorded ? LINKED.name + ' flew ' + num(LINKED.score) + ' on this sky. Race the ghost.'
+    : (LINKED.unnamed ? 'A friend' : LINKED.name) + ' set ' + num(LINKED.score) + '. Race a model pace to that score.';
+  const flights = Store.countDay(today(), boardContext());
+  if (!flights) return 'First flight on this sky today. Nim sets the pace.';
   return flights === 1 ? '1 flight on the board. Its ghost is in your race.' : num(flights) + ' flights on the board. Their ghosts are in your race.';
 }
 
@@ -657,7 +659,7 @@ function drawAttract() {
   A.nim(ctx, W / 2, H * 0.62, 70 * s, realT, 'idle');
   const pulse = 1 + Math.sin(realT * 3) * 0.03;
   A.text(ctx, 'SKYFLICK', W / 2, H * 0.2, A.fit(ctx, 'SKYFLICK', 120 * s, W - 40) * pulse, C.white, 'center', C.pink);
-  const tag = SKY ? '45 SECONDS. ONE SKY FOR EVERY PILOT: ' + SKY + '.' : '45 SECONDS. THE SAME SKY FOR EVERY PILOT TODAY.';
+  const tag = SKY ? '45 SECONDS. ONE SHARED SKY: ' + SKY + '.' : '45 SECONDS. A SHARED SKY. YOUR OWN PACE.';
   A.text(ctx, tag, W / 2, H * 0.2 + 72 * s, A.fit(ctx, tag, 22 * s, W - 24), C.gold);
   const invite = raceInvite();
   A.text(ctx, invite, W / 2, H * 0.2 + 106 * s, A.fit(ctx, invite, 19 * s, W - 24), C.mint);
@@ -667,9 +669,9 @@ function drawAttract() {
   const tipSize = Math.max(14, 17 * s);
   tips.forEach((t, i) => A.text(ctx, t, W / 2, H * 0.43 + 46 * s + i * tipSize * 1.4, A.fit(ctx, t, tipSize, W - 24, '700'), C.white, 'center', null, '700'));
   const bw = Math.min(380, W - 40);
-  drawBoard(W / 2 - bw / 2, H * 0.78, bw, Math.max(1, Math.min(3, Math.floor((H * 0.2 - 30) / 32))), "TODAY'S TOP PILOTS");
+  drawBoard(W / 2 - bw / 2, H * 0.78, bw, Math.max(1, Math.min(3, Math.floor((H * 0.2 - 30) / 32))), "THIS SKY'S TOP PILOTS");
   cornerButtons();
-  if (!BOOTH && W > 640) btn('LEADERBOARD SCREEN', 12, 12, 220, 44, () => window.open('board.html', 'skyflick-board'));
+  if (!BOOTH && W > 640) btn('LEADERBOARD SCREEN', 12, 12, 220, 44, () => window.open('board.html' + (SKY ? '?sky=' + SKY : ''), 'skyflick-board'));
   if (BOOTH) drawStaffLine();
 }
 
@@ -704,7 +706,7 @@ function drawEntry() {
   row(46 * u, yy => A.text(ctx, 'FLIGHT COMPLETE', cx, yy, A.fit(ctx, 'FLIGHT COMPLETE', 40 * u, room), C.white, 'center', C.pink));
   row(86 * u, yy => A.text(ctx, num(r.score), cx, yy, 76 * u, C.gold, 'center', C.gold));
   // the title, and where this score lands among today's flights once it is saved
-  const place = R.titleFor(r.score).toUpperCase() + '  /  #' + num(Store.rankFor(r.score)) + ' OF ' + num(Store.countDay() + 1) + ' TODAY';
+  const place = R.titleFor(r.score).toUpperCase() + '  /  #' + num(Store.rankFor(r.score, r.day, boardContext(r.sky))) + ' OF ' + num(Store.countDay(r.day, boardContext(r.sky)) + 1) + ' ON THIS SKY';
   row(30 * u, yy => A.text(ctx, place, cx, yy, A.fit(ctx, place, 22 * u, room), C.mint));
   y += 8 * u;
   row(28 * u, yy => A.text(ctx, 'ENTER YOUR INITIALS', cx, yy, 18 * u, C.sky));
@@ -746,7 +748,7 @@ function verdict() {
     return v.chase ? { txt: v.label + ' FINISHED ' + num(v.chase.gap) + ' AHEAD. FLY IT AGAIN.', color: C.white }
       : { txt: 'YOU BEAT ' + v.label + ' BY ' + num(v.behind.lead) + '.', color: C.gold };
   }
-  if (!v.chase) return { txt: 'BEST OF THE DAY' + (v.behind ? ', ' + num(v.behind.lead) + ' CLEAR OF ' + v.behind.name : '') + '.', color: C.gold };
+  if (!v.chase) return { txt: 'AHEAD OF THIS RACE' + (v.behind ? ', ' + num(v.behind.lead) + ' CLEAR OF ' + v.behind.name : '') + '.', color: C.gold };
   if (!v.chase.gap) return { txt: 'LEVEL WITH ' + v.chase.name + '. THE EARLIER FLIGHT KEEPS THE PLACE.', color: C.white };
   return { txt: 'NEXT TARGET: ' + v.chase.name + ', ' + num(v.chase.gap) + ' AHEAD OF YOU.', color: C.white };
 }
@@ -853,7 +855,7 @@ function drawResults() {
   }
 
   const boardY = Math.max(H * 0.16, cornerShown() ? 82 : 0);
-  if (side) drawBoard(W * 0.66, boardY, Math.min(320, W * 0.3), Math.max(3, Math.min(10, Math.floor((H * 0.94 - boardY - 36) / 32))), "TODAY'S TOP 10");
+  if (side) drawBoard(W * 0.66, boardY, Math.min(320, W * 0.3), Math.max(3, Math.min(10, Math.floor((H * 0.94 - boardY - 36) / 32))), "THIS SKY'S TOP 10");
   let saved = savedHere ? 'Saved on this browser.' : 'Score in this window only. Ask staff before closing.';
   if (Relay.expected) {
     if (Relay.confirmed && Relay.confirmed(r.id)) saved = 'Confirmed by the booth board.';
@@ -957,7 +959,7 @@ if (SOAK) {
   const have = Store.all().length;
   if (fill > have) { // soak scores live in their own leaderboard, never mixed with real players
     const list = [...Store.all()], day = today(), t0 = Date.now() - fill * 1000;
-    for (let i = have; i < fill; i++) list.push({ name: 'BOT', score: Math.floor(Math.random() * 60000), acc: 80, rt: 400, bestRt: 260, combo: 20, storms: 0, hits: 90, shots: 110, day, ts: t0 + i * 1000, id: 'fill' + i.toString(36) });
+    for (let i = have; i < fill; i++) list.push({ name: 'BOT', score: Math.floor(Math.random() * 60000), acc: 80, rt: 400, bestRt: 260, combo: 20, storms: 0, hits: 90, shots: 110, day, ...boardContext(), ts: t0 + i * 1000, id: 'fill' + i.toString(36) });
     Store._save(list);
   }
 }
@@ -1147,3 +1149,4 @@ if (CAPTURE) {
   };
   window.__go = () => { Sfx.init = () => {}; startCountdown(); };
 }
+

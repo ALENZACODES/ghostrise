@@ -187,6 +187,27 @@ test('sky: a label is upper case letters, digits and hyphens, sixteen at most', 
   for (const raw of [null, undefined, '', '!!']) assert.equal(R.cleanSky(raw), '');
 });
 
+test('sky anchors stay inside the field and are reproduced from their planned predecessors', () => {
+  for (const [width, height] of [[1280, 720], [1920, 1080], [390, 844], [844, 390]]) {
+    const radius = Math.max(26, Math.min(width, height) / 20);
+    let previous = null;
+    const first = [];
+    for (let n = 0; n < 50; n++) {
+      const point = R.skyPosition(R.skySpot('FINALS', 'puff-1', n), width, height, radius, previous);
+      assert.ok(point.x >= radius && point.x <= width - radius);
+      assert.ok(point.y >= 110 + radius && point.y <= height * 0.86 - radius);
+      first.push(point);
+      previous = point;
+    }
+    previous = null;
+    for (let n = 0; n < first.length; n++) {
+      const point = R.skyPosition(R.skySpot('FINALS', 'puff-1', n), width, height, radius, previous);
+      assert.deepEqual(point, first[n]);
+      previous = point;
+    }
+  }
+});
+
 // ----- pace and the ghost race -----
 test('pace: straight lines between samples, flat after the last one', () => {
   const pace = Array.from({ length: R.PACE_POINTS }, (_, i) => (i + 1) * 100);
@@ -324,6 +345,16 @@ test('flight report: a phase that was not flown is said so and is not judged', (
   assert.match(none.tip, /^Pop a happy cloud/);
 });
 
+test('flight report: entering a phase without shooting does not say it was never flown or award pips', () => {
+  const report = R.flightReport({ flickMs: 380, track: { hits: 0, shots: 0, entered: true },
+    storm: { hits: 0, shots: 0, entered: true, stormHits: 0, dodged: 6 }, combo: 6 });
+  assert.deepEqual(report.track, { pips: 0, line: 'no shots taken' });
+  assert.deepEqual(report.storm, { pips: 0, line: '6 dodged; no shots' });
+  const notReached = R.flightReport({ flickMs: 380, track: { hits: 0, shots: 0, entered: false },
+    storm: { hits: 0, shots: 0, entered: false, stormHits: 0, dodged: 0 }, combo: 6 });
+  assert.equal(notReached.storm.line, 'phase not flown');
+});
+
 test('flight report: the tip names the weakest phase; ties go storm, track, flick', () => {
   assert.match(R.flightTip(2, 4, 5, 12), /^Flick tip/);
   assert.match(R.flightTip(5, 2, 5, 12), /^Track tip/);
@@ -380,3 +411,4 @@ test('challenge by score: the older link and the board\'s warm-up code fly the s
   assert.equal(R.friendGhost('21400', 'ass').unnamed, true);
   assert.equal(R.friendGhost('99999999').score, 1000000);
 });
+
