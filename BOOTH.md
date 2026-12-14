@@ -1,8 +1,8 @@
 # SKYFLICK at your booth
 
-A fan starts a 45-second run, enters initials and sees their score, their place and a short flight report. Each race uses today's retained runs on the same sky and course rules. NEXT PILOT starts with empty initials; leaving the results alone returns the game to its title. A second window follows the local run and shows the chase to the line.
+A fan starts a 45-second run, enters initials and sees their score, their place and a short flight report. Each race uses today's retained runs on the same sky and course rules. Every saved score also lifts the climb, one altitude for the whole booth. NEXT PILOT starts with empty initials; leaving the results alone returns the game to its title. A second window follows the local run and shows the chase and the climb to the line.
 
-This guide describes build **2026.12.14-6**, course rules `sky-v2`. The recorded checks and media in the README are still attributed to build 5; complete the current-build and hardware checks before opening the station.
+This guide describes build **2026.12.14-7**, course rules `sky-v2`. The README lists which checks ran on which build. Finish the checks it still lists as open, and the hardware checks below, before opening the station.
 
 ## Pick a setup
 
@@ -12,6 +12,7 @@ This guide describes build **2026.12.14-6**, course rules `sky-v2`. The recorded
 | Connection | None after offline preparation and a successful reload check | A local booth network and the relay laptop; internet is not required |
 | Scores | Browser storage on the PC | Local queues on stations and a score log on the relay laptop |
 | Live display | Current local run, its chase and finished scores | Finished scores from every connected station |
+| The climb | Every saved score in this browser for the day, sky and rules | Every finished score the board has synchronized from the stations |
 | Ghosts | Today's compatible retained runs, with recorded pace when valid | Compatible finished runs from connected stations, including valid recorded pace |
 
 Use one play window per browser profile. For a competition, keep the same sky and rules on every station and use matching screens, window sizes and input devices. The course repeats planned starting positions. It does not make phones, mouse stations or different frame rates equivalent. Changing the play field during active play cancels that run.
@@ -47,6 +48,7 @@ The big screen receives saved results from remote stations. Its moving NOW FLYIN
 - **Ghosts** are compatible retained runs for that day and course, captured when a new run starts. Other-course and untagged older scores stay out of the field. An empty field races Nim, the host. Nim never receives a leaderboard entry.
 - **The take-home code** carries the sky, rules and sampled pace. The hosted game must accept those rules to race it. It is drawn on the station and needs no connection there; the phone uses its own. Test the code with real phones at the intended distance. Add `&noqr` to the station link if it should be hidden.
 - **The warm-up code** opens the board's sky with the best compatible score as a target. It uses a model pace, rather than the winning run's recording, and the screen says so. Phone scores stay on the phone. Open the board as `board.html?noqr` to hide it.
+- **The climb** adds up every saved score of the day on the board's sky and rules. Layers sit at 50,000 and at every doubling after it: CLOUD DECK, THUNDERHEADS, STRATOSPHERE, AURORA, LOW ORBIT, MOON, then DEEP SKY 1 and on. The board shows the altitude, the next layer and the flight in the air as a pink segment. A booth station shows one line on its title and one on its results. Nothing is stored for it: removing a score lowers the climb, and a new sky label starts a new one. It is a call for the line ("12,000 to the AURORA, who is next?"), not a prize ranking. The pilot named for a layer depends on the clock of the station that saved the flight.
 
 ## During the event
 
@@ -54,8 +56,11 @@ The big screen receives saved results from remote stations. Its moving NOW FLYIN
 - Read the title screen's build, sky, turn count, connection, queue and storage status when checking a station.
 - On `board.html?staff`, use **remove** on a row or **Remove latest** for a recent score outside the top ten. **CLEAR ALL SKIES TODAY** or Shift+R clears every sky and rules group for the date, including scores outside the displayed course. Read the confirmation. A relay setup asks for the staff key.
 - Use **Export CSV** on the staff screen, or press E on a board, to export all retained scores for the date, including other courses and older records. The sky and rules columns identify tagged scores; legacy rows have blank values. Export periodically and keep the relay's data file.
-- Use **Export turns** on the staff screen for the turn log of the play window in that browser profile: one row for each turn with its outcome and times. The staff screen also shows turns today, the median turn and turns in the last 60 minutes.
+- Use **Export turns** on the staff screen for the turn log of the play window in that browser profile: one row for each turn with its outcome and times. The staff screen also shows turns today, the median turn, turns in the last 60 minutes, turns an hour at that median, starts straight from a results screen and turns released without a score.
+- Use **Export day report** at the end of a session for one text file with the same counts, the busiest hour, the scores on the board's sky, how initials that flew more than once compared with their first flight, and the climb. It names the initials that reached each layer, which are the ones already shown on the board. It covers one play window and one board. With several stations, export it on each station's own browser for that station's turns.
 - Keep the game visible and its play field stable. Hiding it or changing the play-field size during play cancels that run without saving.
+
+A fan who saves the same initials again sees one more line on the results: the change in points and in flick time since the last flight under those initials. Two fans with the same initials will see each other's flights there. The game has no other way to know a pilot.
 
 | What a fan does | What happens | Turn log outcome |
 | --- | --- | --- |
@@ -84,13 +89,15 @@ The median turn is the time from a start action until the station was free again
 | UnsupportedClassVersionError | The launcher found an older Java. Install Java 21 and start again. |
 | Two stations show different first clouds | Check the build, sky, rules, play-field size and input mode. Compare the same phase and target number, not two different moments of play. |
 | A phone cannot read a code | Check display glare and the phone's distance, then retest both code types. Record the phone and distance that actually work; no booth-distance result is recorded yet. |
+| The climb dropped | A score was removed, the day or the sky label changed, or this browser passed 2,000 stored scores and let old ones go. The climb is always the sum of the scores the screen holds. |
+| A station and the board show different climbs | With a relay, each adds up what it has synchronized; give it a few seconds. Without a relay, a station and a board in different browser profiles do not share scores at all. |
 | A phone reports an incompatible course | Check the game version hosted at the code's public address. Update between sessions; do not treat an older recorded link as a current-course competitor. |
 
 ## What is stored
 
-The game asks for initials and records game statistics, the sky and rules version, the run's pace (fifteen score samples), a score ID and a timestamp. It has no account or email form. Browser scores stay in that browser unless a booth relay or an export is used. Give people the option to leave initials blank.
+The game asks for initials and records game statistics, the sky and rules version, the run's pace (fifteen score samples), a score ID and a timestamp. It has no account or email form. The climb and the returning-pilot line are read from those same records and store nothing of their own. Browser scores stay in that browser unless a booth relay or an export is used. Give people the option to leave initials blank.
 
-A take-home code holds the sky label, rules version, initials entered, score and sampled pace in a link to the public game. Treat a saved or shared link as a copy of those values. The turn log holds times, outcomes and scores. It holds no initials and stays in the play window's browser until staff export it.
+A take-home code holds the sky label, rules version, initials entered, score and sampled pace in a link to the public game. Treat a saved or shared link as a copy of those values. The turn log holds times, outcomes and scores. It holds no initials and stays in the play window's browser until staff export it. The day report is a text file made when staff ask for it. It holds counts, and the initials that reached each layer of the climb.
 
 The browser retains at most 2,000 leaderboard records and up to 4,000 turns. CSV exports cover retained records. The relay log preserves scores and staff changes for recovery; clearing the board does not erase that history. Keep the complete file and choose how long to retain it and exports after the event. Older relay versions cannot interpret this version's removal records, so keep the backup when changing versions.
 

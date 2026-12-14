@@ -1,8 +1,8 @@
 # Qodana runs on the booth relay
 
-Recorded history of Qodana Community for JVM on the Java booth relay, from the first scan through run 6 on build 2026.12.14-5. Each result below applies to the stated version of the Java sources. These JVM inspections did not analyse the JavaScript game.
+Recorded history of Qodana Community for JVM on the Java booth relay, from the first scan through run 7 on build 2026.12.14-6. Each result below applies to the stated version of the Java sources. These JVM inspections did not analyse the JavaScript game.
 
-Build 2026.12.14-6 changes the relay score format to retain course tags and recorded pace. A new scan is pending. The zero-findings result from run 6 is not a scan of those changes.
+Build 2026.12.14-6 changed the relay score format to retain course tags and recorded pace, and run 7 scanned that change. Build 2026.12.14-7 adds the climb, the day report and a reworked leaderboard column in JavaScript, HTML and CSS. It changes no Java source, so run 7 remains the latest scan of the relay and no result on this page describes the new JavaScript.
 
 Tool: Qodana Community for JVM (linter `qodana-jvm-community`, Qodana for JVM 2026.3.1 RC, build QDJVM-263.8789), free Community plan, run natively with the qodana CLI 2026.3.3. Config: [qodana.yaml](../../qodana.yaml).
 

@@ -2,7 +2,7 @@
 
 # SKYFLICK
 
-**A 45-second flick drill for fans in the Cloud9 booth line.** Pop happy clouds, grab gold comets and avoid storms. Every fan flies the same sky that day and races the ghosts of the pilots who flew it before them. A second screen shows the chase to the people waiting.
+**A 45-second flick drill for fans in the Cloud9 booth line.** Pop happy clouds, grab gold comets and avoid storms. Every fan flies the same sky that day and races the ghosts of the pilots who flew it before them. Every saved score also lifts the climb, one altitude the whole booth shares, so a fan who will never reach the top ten still moves something. A second screen shows the chase and the climb to the people waiting.
 
 | Try it | Link |
 | --- | --- |
@@ -11,11 +11,11 @@
 | Second screen | https://alenza.dev/skyflick/board.html |
 | Event setup | [BOOTH.md](BOOTH.md) |
 
-Built for Category 3 (Event Mini Game) of the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026. This checkout is build **2026.12.14-6**, using the `sky-v2` course rules. Check the build shown on the booth title screen when comparing the hosted game with this checkout.
+Built for Category 3 (Event Mini Game) of the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026. This checkout is build **2026.12.14-7**, using the `sky-v2` course rules. Check the build shown on the booth title screen when comparing the hosted game with this checkout.
 
 <p align="center"><img src="media/skyflick.gif" alt="A scripted run showing the three phases, initials entry and results" width="80%"></p>
 
-The picture and animation show build 2026.12.14-6. They were rendered by `tools/make_media.py` with a scripted player named BOT. They are demonstrations, not player-test evidence.
+The picture and animation were rendered from build 2026.12.14-7 by `tools/make_media.py` with a scripted player named BOT. They are demonstrations, not player-test evidence.
 
 ## How to play
 
@@ -60,6 +60,35 @@ What this does and does not claim:
 - The relay now preserves valid recorded pace. Missing, malformed or inconsistent pace uses a steady model to the score instead. The warm-up code and `?beat=` links are explicitly score targets using that model, rather than a recorded flight.
 - Context tags and field validation do not prove that a score was earned. A controlled booth, matching stations and staff oversight remain necessary for a prize competition.
 
+## The climb: every flight lifts the booth
+
+A leaderboard gives ten fans a reason to queue again. The climb is for everyone else in the line.
+
+Every saved score of the day on this sky and rules adds to one altitude. Layers sit at 50,000 and at every doubling after it.
+
+| Layer | Reached at |
+| --- | --- |
+| CLOUD DECK | 50,000 |
+| THUNDERHEADS | 100,000 |
+| STRATOSPHERE | 200,000 |
+| AURORA | 400,000 |
+| LOW ORBIT | 800,000 |
+| MOON | 1,600,000 |
+| DEEP SKY 1, 2, 3 and on | 3,200,000 and every doubling after it |
+
+The first layer comes within a handful of flights. Each later one takes as long as all the earlier ones together, and there is always another above. The doubling is meant to give a quiet booth its early layers and a busy booth its late ones without staff setting a target.
+
+- **On the second screen** a card shows the altitude, the next layer and a bar toward it. A flight in the air appears as a pink segment on top of the banked part, so the line can see a layer coming before the score is saved. When a saved flight reaches a layer, the card pulses and names the initials that took the booth there.
+- **On a booth station** the title screen carries one line and a thin bar. The results add one line: this flight's lift and the distance to the next layer, or the layer this flight reached, with a sound of its own.
+- **Nothing is stored for it.** The climb is worked out from the day's scores each time it is shown. A score that staff remove takes its lift with it. With a relay, each station and board adds up the finished scores it has synchronized.
+
+What this does and does not claim:
+
+- The step, the doubling and the layer names are design choices in `js/rules.js`, like the title thresholds. Nobody has yet watched whether a line cares about them. That is a question for the player trial.
+- The pilot named for a layer is the one whose saved flight crossed it, by the clock of the browser that saved it. It is a moment on the board, not a ranking. With several stations it depends on their clocks.
+- The climb adds up the scores a browser holds, at most 2,000. A booth that passes that number in one day will see its oldest low scores leave the sum.
+- Outside booth mode the game does not show the climb. A phone at home is not lifting a booth.
+
 ## Flight report
 
 The three phases are three different jobs, so the results read them separately.
@@ -72,6 +101,8 @@ The three phases are three different jobs, so the results read them separately.
 
 Under the pips come accuracy, best combo, targets hit and fastest flick for the whole run, then one tip that names the weakest measured phase. A phase that was never reached is distinguished from a phase reached without a shot. The cut-offs are design choices in `js/rules.js`, like the title thresholds. They describe this run on this device. They are not a measured skill standard.
 
+**Coming back.** When initials are saved again on the same day, sky and rules, the results add one line under the numbers, for example `FLIGHT 2 AS JET: +1,240 ON THE LAST ONE. FLICK 38 MS QUICKER.` It compares this flight with the last one saved under those initials on this browser's board. Initials are not identity, so the line says "as JET", and two fans who share initials will see each other's flights. It is a reading of two runs on one device, not a measured training effect.
+
 ## The booth loop
 
 | Booth need | What the game does |
@@ -81,9 +112,11 @@ Under the pips come accuracy, best combo, targets hit and fastest flick for the 
 | Hand the station to the next fan | NEXT PILOT starts a new booth run with empty initials. An idle results screen returns to the title after 20 seconds. |
 | Handle a walk-away | An untouched run returns to the title after eight seconds of play. After a player has clicked, ten seconds without input ends the run. An idle initials screen saves as `???` after 30 seconds. |
 | Keep a rushed click on the right screen | Initials and results ignore input for their first 0.6 seconds, so the last shot or a double-click cannot skip the result. |
-| Show the line what is happening | A second window shows the top scores, the current run on the same browser profile, its place on pace and a two-lane chase against the pilot it is closest to. |
+| Give every fan a stake, not only the top ten | Every saved score lifts the climb. The results say what this flight added and how far the next layer is. |
+| Tell a returning fan what changed | A flight under initials already on today's board is compared with the last one: points up or down, flick quicker or slower. |
+| Show the line what is happening | A second window shows the top scores, the current run on the same browser profile, its place on pace, a two-lane chase against the pilot it is closest to and the climb, with the flight in the air as a segment of its own. |
 | Send the fan home with something | The results code carries the sky, rules and sampled pace to a compatible hosted game. Staff can hide it with `&noqr`. |
-| Know how the booth is doing | Each turn is logged with its outcome and its time from the start action to a free station. The booth title and the staff screen show turns today and the median turn, and staff can export the log. |
+| Know how the booth is doing | Each turn is logged with its outcome and its time from the start action to a free station. The booth title and the staff screen show turns today and the median turn. The staff screen adds what that median means for an hour, and exports the log and a plain-text day report. |
 | Moderate the public board | Initials pass through a small word filter. Staff can remove a score the filter misses, clear a day and export CSV. |
 | Recover after a connection problem | Relay stations queue unconfirmed scores and retry. The title screen reports connection, queue and storage problems. |
 
@@ -91,15 +124,19 @@ These are implemented behaviours. First-turn comprehension, staff workload and v
 
 **Turn log:** it holds the start time, the outcome (saved, unnamed, untouched, no-hits, hidden or resized), seconds to the result screen, seconds until the station was free, the score, whether the next turn started straight from the results screen and whether the initials matched the save before. That last flag is a hint of a replay, not proof of one. The log stores no initials. It belongs to one play window and stays in that browser until staff export it.
 
+**Day report:** EXPORT DAY REPORT on the staff screen writes one text file for whoever has to say how the booth did. It holds turns by outcome, the median turn and what that pace means for an hour at one station, the busiest hour, starts straight from a results screen, flights on the board, the best and median score, how many initials flew more than once and how their latest flight compared with their first, and the climb with the initials that reached each layer. It reports counts from one browser: the turn log of the play window in that profile and the scores that screen holds. It draws no conclusions from them, and a report made from a scripted run describes a script.
+
 ## The second screen
 
 Open `board.html` in another window of the **same browser profile and origin** as one play window. It shows today's top scores on its selected sky and rules, the latest compatible result and a NOW FLYING row for a compatible local run. The live row moves with its place against the captured race field. Once the score is saved, the board ranks it against the records it currently holds. A live row can occupy one of the ten display rows; the screen is not always showing ten finished scores plus a live run.
 
-The card beside the list shows the chase: the rival's score at this moment of its own run above the pilot's score now, with the gap in points. Below it, a warm-up code opens the selected sky with the best compatible score as a model-pace target. It is labeled as a score target. `board.html?noqr` hides the code.
+The card beside the list shows the chase: the rival's score at this moment of its own run above the pilot's score now, with the gap in points. Under it sits the climb, described above. Below that, a warm-up code opens the selected sky with the best compatible score as a model-pace target. It is labeled as a score target. `board.html?noqr` hides the code.
+
+A call to action and the day's flight count and fastest flick take whatever room is left under the code. While a flight and its chase fill the column, those two lines step aside whole. No card in that column is cut, at any of the screen sizes the browser checks open.
 
 The Java relay shares **finished scores and their recorded pace** across different machines. The in-progress live row and the chase follow the game on the same browser profile as the board. They do not follow every remote station.
 
-`board.html?staff` adds buttons to export CSV, export the turn log, clear all skies today, remove displayed scores or remove the latest result even when it is outside the top ten. **CLEAR ALL SKIES TODAY** and Shift+R remove all retained sky and rules groups for that date, not just the displayed course. E exports scores. The staff view replaces the warm-up code with the turn log of the play window in that profile. Score exports include all retained contexts for the date, with sky and rules columns; older untagged records have blank values. The title and results screens show as many leaderboard rows as fit, while the dedicated board has room for ten. The board's stored-score count is subject to the browser's 2,000-record cap.
+`board.html?staff` adds buttons to export CSV, export the turn log, export the day report, clear all skies today, remove displayed scores or remove the latest result even when it is outside the top ten. **CLEAR ALL SKIES TODAY** and Shift+R remove all retained sky and rules groups for that date, not just the displayed course. E exports scores. The staff view replaces the warm-up code with six numbers from the turn log of the play window in that profile: turns today, the median turn, turns in the last 60 minutes, turns an hour at that median, starts straight from a results screen and turns released without a score. Score exports include all retained contexts for the date, with sky and rules columns; older untagged records have blank values. The title and results screens show as many leaderboard rows as fit, while the dedicated board has room for ten. The board's stored-score count is subject to the browser's 2,000-record cap.
 
 ## Run locally
 
@@ -140,10 +177,10 @@ Scores, pending uploads and the turn log use browser storage. If the browser ref
 | Part | Role |
 | --- | --- |
 | `js/game.js`, `js/art.js` | Canvas game loop, screens, input, booth handoffs, the race line and original code-drawn characters and scenery. |
-| `js/rules.js` | Pure functions: scoring, phases, titles, the sky, pace and race places, the flight report, the take-home code format and the initials filter. |
+| `js/rules.js` | Pure functions: scoring, phases, titles, the sky, pace and race places, the flight report, the climb, returning initials, the take-home code format and the initials filter. |
 | `js/audio.js` | Sound effects and music synthesized through Web Audio. |
-| `js/store.js`, `js/board.js` | Browser leaderboard, local live messages, the chase display, staff actions and optional relay synchronization. |
-| `js/turns.js` | Turn log for one play station. |
+| `js/store.js`, `js/board.js` | Browser leaderboard, local live messages, the chase and climb display, staff actions and optional relay synchronization. |
+| `js/turns.js` | Turn log for one play station, and the plain-text day report. |
 | `js/qr.js` | The code encoder: byte mode, versions 1 to 10, with its own Reed-Solomon arithmetic. No library. |
 | `sw.js`, `js/build.js` | Complete-build offline cache, visible build label and the public address used in codes. |
 | `server/` | Java 21 relay using only the JDK: HTTP, virtual threads, Server-Sent Events and an append-only event log. |
@@ -163,11 +200,26 @@ The relay validates score fields, filters initials, recognizes retries, limits r
 | IntelliJ IDEA | The committed `.idea/` files and `skyflick.iml` define Java 21 source and test roots, code style, the Booth inspection profile and the Booth Relay, Relay Tests and Game (local) run configurations. |
 | Qodana Community for JVM | The recorded baseline runs used IntelliJ inspections on the Java relay. The history reports three findings in run 1, zero in run 2, one ignored-write-result finding in run 3, zero in run 4, zero in run 5, zero in run 6 and zero in run 7 on build 2026.12.14-6. Those findings prompted work on stalled-board reporting, shutdown and score writes. [The run history](docs/qodana/README.md) identifies the commands and tool versions. |
 
-Run 7 inspected the Java relay in build 2026.12.14-6, which changes the relay's score format, with the strict settings in `qodana.yaml` and reported 0 problems. The Qodana workflow skips with a notice while no project token is set. Those JVM inspections do not analyse the JavaScript game.
+Run 7 inspected the Java relay in build 2026.12.14-6, which changes the relay's score format, with the strict settings in `qodana.yaml` and reported 0 problems. Build 2026.12.14-7 changes no Java source, so run 7 is still the scan of the relay in this checkout. The Qodana workflow skips with a notice while no project token is set. Those JVM inspections do not analyse the JavaScript game.
 
 ## Verification
 
-Run the Node suite with `node --test`. It covers the rules, the sky, pace and race places, the flight report, the code encoder (read back by a small reader written for the test), the turn log, the game's control flow, the store and the offline worker. The relay uses plain Java tests: compile `server/src` and `server/test` with `javac`, then run `java -cp out/main:out/test dev.skyflick.relay.RelayTest` (the Relay Tests run configuration does the same). Add `--no-server` for checks that do not open a listening socket; that subset does not test HTTP or live network delivery. `tools/booth_checks.py` drives a real browser through the booth, race, board and relay cases. `.github/workflows/tests.yml` is configured to run those suites on pushes and pull requests.
+Run the Node suite with `node --test`. It covers the rules, the sky, pace and race places, the flight report, the climb, returning initials, the code encoder (read back by a small reader written for the test), the turn log and day report, the game's control flow, the leaderboard screen's logic, the store and the offline worker.
+
+One of those tests is a booth day on a stepped clock. The bot that `tools/soak.py` drives in a real browser plays in Node instead: it taps and walks away, leaves the initials screen alone, double-clicks SAVE SCORE and lets the results time out. The test fails on any fault, on initials or a result left for the next fan, on a played flight missing from the board and on a turn missing from the log. It runs one simulated hour by default and a full day with `SKYFLICK_DAY_HOURS=8 node --test test/game.test.mjs`. Drawing and sound are replaced by doubles there, so it checks the loop's state from one fan to the next. It says nothing about frame rate or memory in a browser; the soak does that.
+
+The relay uses plain Java tests: compile `server/src` and `server/test` with `javac`, then run `java -cp out/main:out/test dev.skyflick.relay.RelayTest` (the Relay Tests run configuration does the same). Add `--no-server` for checks that do not open a listening socket; that subset does not test HTTP or live network delivery. `tools/booth_checks.py` drives a real browser through the booth, race, climb, board and relay cases. `.github/workflows/tests.yml` is configured to run those suites on pushes and pull requests.
+
+Results for build 2026.12.14-7 (Dec 14 2026). This build changes JavaScript, the leaderboard page and its styles. It changes no Java source.
+
+| Build 2026.12.14-7 | Result |
+| --- | --- |
+| Node checks (`node --test`), which include a one-hour booth day on a stepped clock | 183 passed. |
+| Booth day on a stepped clock, eight simulated hours (`SKYFLICK_DAY_HOURS=8`) | 587 flights started, 519 scores saved, 67 walk-aways, 44 abandoned initials screens, 86 double-clicks on SAVE SCORE, 70 idle resets, 0 faults, median turn 49 s. It runs in Node with drawing replaced by doubles, so no frame was drawn. |
+| Java relay checks, full suite including HTTP and live events (`javac --release 21 -Xlint:all -Werror`) | 92 passed. The Java sources are unchanged since build 6. |
+| Browser booth checks (`tools/booth_checks.py` against a web server and a running relay, including the offline and relay checks) | 82 passed, 0 failed. |
+| Qodana Community for JVM | No new run. The Java sources are unchanged, so run 7 is the latest scan. |
+| Scripted 10-minute soak, booth mode, 1920x1080 window, 2,000 scores on this sky's board (so 2,000 ghosts in each race) | 12 flights started, 10 saved, 0 faults, 0 script errors, 50.7 average frames per second (median frame 17 ms, 95th percentile 33 ms, 4.5% of frames over 33 ms), heap after collection 1.3 to 3.4 MB. Headless Chrome with no GPU, so every frame was drawn in software at full HD. |
 
 Results for build 2026.12.14-6 (Dec 14 2026):
 
@@ -181,8 +233,6 @@ Results for build 2026.12.14-6 (Dec 14 2026):
 
 Earlier results, kept for the record:
 
-Recorded results for build 2026.12.14-5 (Dec 14 2026):
-
 | Build 2026.12.14-5 | Result |
 | --- | --- |
 | Java relay checks (`javac -Xlint:all -Werror`) | 71 passed. |
@@ -192,8 +242,6 @@ Recorded results for build 2026.12.14-5 (Dec 14 2026):
 | Scripted 10-minute soak, booth mode, 2,000 scores on today's board (so 2,000 ghosts in each race) | 13 flights started, 10 saved, 0 faults, 0 script errors, 59.6 average frames per second, heap after collection 1.2 to 2.7 MB. |
 
 The build 5 soak shared the machine with a media render for part of its run. Both 10-minute soaks are short; they show the ghost race holding up with a full board and do not replace the longer runs below.
-
-Earlier results, kept for the record:
 
 | Build 2026.12.14-4 | Recorded result |
 | --- | --- |
