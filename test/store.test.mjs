@@ -10,7 +10,7 @@ globalThis.localStorage = {
   setItem: (k, v) => { mem.set(k, String(v)); },
   removeItem: k => { mem.delete(k); }
 };
-const { Store, Relay, today } = await import('../js/store.js');
+const { Store, Relay, today, onChange } = await import('../js/store.js');
 
 const run = (name, score, more = {}) => ({ name, score, acc: 90, rt: 400, bestRt: 300, combo: 12, storms: 0, hits: 80, shots: 88, ...more });
 const fresh = ns => { Store.ns = ns; Store.invalidate(); };
@@ -28,7 +28,7 @@ test('a saved score gets today\'s date, a time, an id the relay accepts, and cle
 test('higher score ranks first; on a tie the earlier flight stays ahead', () => {
   fresh('.t2');
   const a = Store.add(run('AAA', 500)), b = Store.add(run('BBB', 900)), c = Store.add(run('CCC', 900));
-  c.ts = b.ts + 5; Store._save([...Store.all()]);
+  Store._save(Store.all().map(e => e.id === c.id ? { ...e, ts: b.ts + 5 } : e));
   assert.deepEqual(Store.top().map(e => e.name), ['BBB', 'CCC', 'AAA']);
   assert.equal(Store.rankOf(a), 3);
   assert.equal(Store.rankOf(b), 1);
@@ -144,7 +144,7 @@ test('CSV: today by default, every stored day on request', () => {
   assert.equal(Store.csv(null).split('\r\n').length, 3);
 });
 
-test('the board never grows past 2,000 scores; the oldest go first', () => {
+test('the board never grows past 2,000 scores; low older scores go first', () => {
   fresh('.t12');
   const day = today(), list = [];
   for (let i = 0; i < 2005; i++) list.push({ id: 'cap' + i, day, ts: 1000 + i, name: 'CAP', score: i, acc: 1, rt: 1, bestRt: 1, combo: 1 });
@@ -167,4 +167,347 @@ test('without a relay nothing is queued for upload', () => {
   assert.equal(Relay.expected, false);
   assert.equal(Relay.queued, 0);
   assert.equal(mem.has('skyflick.v1.scores.t14.pending'), false);
+});
+
+const score = (id, value = 100, more = {}) => ({
+  id, day: today(), ts: Date.now() - 60000, ...run('BOT', value), ...more
+});
+const response = (status, data) => new Response(JSON.stringify(data), {
+  status, headers: { 'Content-Type': 'application/json' }
+});
+const snapshot = (scores, more = {}) => ({
+  scores, removed: [], clearedAt: 0, count: scores.length, complete: true, ...more
+});
+
+async function withRelay(ns, fn) {
+  fresh(ns);
+  const originalFetch = globalThis.fetch, timeout = Relay.timeoutMs;
+  Relay.expected = true; Relay.on = false; Relay.needsKey = false; Relay.lastError = '';
+  Relay.timeoutMs = 30; Relay._setPending([]);
+  try { await fn(); }
+  finally {
+    globalThis.fetch = originalFetch;
+    Relay.expected = false; Relay.on = false; Relay.timeoutMs = timeout;
+  }
+}
+
+test('same score and timestamp use an id tie break shared with the relay', () => {
+  fresh('.idtie');
+  Store._save([score('sameb', 500, { ts: 1000 }), score('samea', 500, { ts: 1000 })]);
+  assert.deepEqual(Store.top().map(e => e.id), ['samea', 'sameb']);
+});
+
+test('the display cap preserves the early leader and all of today\'s top ten', () => {
+  fresh('.winner');
+  const leaders = Array.from({ length: 10 }, (_, i) => score('winner' + i, 900000 - i, { ts: i }));
+  const later = Array.from({ length: 2100 }, (_, i) => score('later' + i, 100 + i, { ts: 1000 + i }));
+  Store._save(leaders.concat(later));
+  assert.equal(Store.all().length, 2000);
+  assert.deepEqual(Store.top().map(e => e.id), leaders.map(e => e.id));
+  assert.ok(Store.all().some(e => e.id === 'later2099'));
+});
+
+test('malformed entries in valid JSON do not crash the board or inject names into CSV', () => {
+  fresh('.corruptrows');
+  mem.set(Store.key(), JSON.stringify([
+    null, 'bad', { id: 'bad01', day: today(), score: 'lots', ts: 1 },
+    score('safe1', 500, { name: '=SUM(1,1)', acc: 'bad', bestRt: -100 }),
+    score('safe1', 999, { name: 'DUP' })
+  ]));
+  assert.equal(Store.countDay(), 1);
+  assert.equal(Store.top()[0].name, 'SUM');
+  assert.equal(Store.top()[0].acc, 0);
+  assert.equal(Store.dayStats().bestRt, 0);
+  assert.equal(Store.csv().split('\r\n').length, 2);
+});
+
+test('full storage retains successive scores and removals in memory, then saves them on recovery', () => {
+  fresh('.full');
+  const first = Store.add(run('ONE', 100));
+  const setItem = localStorage.setItem;
+  try {
+    localStorage.setItem = () => { throw new Error('quota'); };
+    const second = Store.add(run('TWO', 200));
+    Store.add(run('THR', 300));
+    assert.equal(Store.persistent, false);
+    Store.invalidate();
+    assert.equal(Store.countDay(), 3);
+    Store.remove(first.id);
+    Store.invalidate();
+    assert.deepEqual(Store.top().map(e => e.name), ['THR', 'TWO']);
+    assert.ok(Store.all().some(e => e.id === second.id));
+    localStorage.setItem = setItem;
+    Store.add(run('FOR', 400));
+    assert.equal(Store.persistent, true);
+    assert.deepEqual(JSON.parse(mem.get(Store.key())).map(e => e.name).sort(), ['FOR', 'THR', 'TWO']);
+  } finally { localStorage.setItem = setItem; }
+});
+
+test('blocked reads and writes keep every score in the open tab and report memory-only storage', () => {
+  fresh('.blocked');
+  const getItem = localStorage.getItem, setItem = localStorage.setItem;
+  try {
+    localStorage.getItem = () => { throw new Error('blocked'); };
+    localStorage.setItem = () => { throw new Error('blocked'); };
+    Store.add(run('ONE', 100)); Store.add(run('TWO', 200)); Store.invalidate();
+    assert.equal(Store.countDay(), 2);
+    assert.equal(Store.persistent, false);
+    Store.clearDay(); Store.invalidate();
+    assert.equal(Store.countDay(), 0);
+  } finally { localStorage.getItem = getItem; localStorage.setItem = setItem; }
+});
+
+test('an open board receives a memory-only score and a removal through BroadcastChannel', async () => {
+  fresh('.bcblocked');
+  const peer = new BroadcastChannel('skyflick');
+  const getItem = localStorage.getItem, setItem = localStorage.setItem;
+  const send = msg => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { stop(); reject(new Error('no board message')); }, 1000);
+    const stop = onChange(event => {
+      if (event.type === msg.type && event.ns === Store.ns) { clearTimeout(timer); stop(); resolve(); }
+    });
+    peer.postMessage(msg);
+  });
+  try {
+    localStorage.getItem = () => { throw new Error('blocked'); };
+    localStorage.setItem = () => { throw new Error('blocked'); };
+    await send({ type: 'score', ns: Store.ns, entry: score('memory1', 900) });
+    assert.equal(Store.top()[0].score, 900);
+    assert.equal(Store.persistent, false);
+    await send({ type: 'remove', ns: Store.ns, id: 'memory1' });
+    Store.invalidate();
+    assert.equal(Store.countDay(), 0);
+  } finally { localStorage.getItem = getItem; localStorage.setItem = setItem; peer.close(); }
+});
+
+test('the live row uses storage events when BroadcastChannel is unavailable', async () => {
+  const broadcast = globalThis.BroadcastChannel, addListener = globalThis.addEventListener;
+  let storageEvent;
+  delete globalThis.BroadcastChannel;
+  globalThis.addEventListener = (type, fn) => { if (type === 'storage') storageEvent = fn; };
+  try {
+    const other = await import('../js/store.js?storage-fallback-test');
+    other.Store.ns = '.fallback';
+    let received;
+    other.onChange(msg => { received = msg; });
+    other.live({ score: 123, left: 44, run: 45, phase: 0, combo: 1, mult: 1 });
+    const value = mem.get('skyflick.v1.live.fallback');
+    assert.equal(JSON.parse(value).score, 123);
+    storageEvent({ key: 'skyflick.v1.live.fallback', newValue: value });
+    assert.equal(received.type, 'live');
+    assert.equal(received.score, 123);
+  } finally {
+    globalThis.BroadcastChannel = broadcast;
+    if (addListener) globalThis.addEventListener = addListener; else delete globalThis.addEventListener;
+  }
+});
+
+test('more than 500 unconfirmed scores remain queued, including through a failed write', async () => {
+  await withRelay('.longqueue', async () => {
+    const list = Array.from({ length: 600 }, (_, i) => score('queued' + i, i));
+    Relay._setPending(list);
+    assert.equal(Relay.pending().length, 600);
+    const setItem = localStorage.setItem;
+    try {
+      localStorage.setItem = () => { throw new Error('quota'); };
+      Relay._setPending([...Relay.pending(), score('queued600', 600)]);
+      assert.equal(Relay.queuePersistent, false);
+      assert.equal(Relay.pending().length, 601);
+      Relay.unqueue('queued0');
+      assert.equal(Relay.pending().length, 600);
+      assert.ok(!Relay.pending().some(e => e.id === 'queued0'));
+      localStorage.setItem = setItem;
+      Relay._setPending(Relay.pending());
+      assert.equal(Relay.queuePersistent, true);
+      assert.equal(JSON.parse(mem.get(Relay.pendingKey())).length, 600);
+    } finally { localStorage.setItem = setItem; }
+  });
+});
+
+test('a hung request releases the upload lock and retains the score for retry', async () => {
+  await withRelay('.timeout', async () => {
+    const entry = score('timeout1');
+    Relay._setPending([entry]); Relay.on = true;
+    globalThis.fetch = async () => new Promise(() => {});
+    await Relay.flush();
+    assert.equal(Relay._busy, false);
+    assert.equal(Relay.on, false);
+    assert.equal(Relay.pending()[0].id, entry.id);
+    assert.equal(Relay.confirmed(entry.id), false);
+    globalThis.fetch = async () => response(201, { ok: true });
+    Relay.on = true;
+    await Relay.flush();
+    assert.equal(Relay.pending().length, 0);
+    assert.equal(Relay.confirmed(entry.id), true);
+  });
+});
+
+test('a hung JSON body also releases the upload lock', async () => {
+  await withRelay('.bodytimeout', async () => {
+    Relay._setPending([score('body001')]); Relay.on = true;
+    globalThis.fetch = async () => ({ ok: true, status: 201, json: async () => new Promise(() => {}) });
+    await Relay.flush();
+    assert.equal(Relay._busy, false);
+    assert.equal(Relay.pending().length, 1);
+    assert.equal(Relay.on, false);
+  });
+});
+
+test('rejected and unacknowledged posts stay queued and never claim confirmation', async () => {
+  await withRelay('.rejected', async () => {
+    const entry = score('reject01'); Relay._setPending([entry]);
+    for (const [status, data] of [[400, { ok: false }], [429, { ok: false }], [500, { ok: false }], [200, { ok: false }]]) {
+      Relay.on = true; globalThis.fetch = async () => response(status, data);
+      await Relay.flush();
+      assert.equal(Relay.pending().length, 1, 'status ' + status);
+      assert.equal(Relay.confirmed(entry.id), false);
+      assert.ok(Relay.lastError);
+    }
+    Relay.on = true; globalThis.fetch = async () => response(401, { ok: false });
+    await Relay.flush();
+    assert.equal(Relay.needsKey, true);
+    assert.equal(Relay.pending().length, 1);
+  });
+});
+
+test('finishing an upload does not discard another score queued while it was in flight', async () => {
+  await withRelay('.duringpost', async () => {
+    const first = score('post001'), second = score('post002');
+    Relay._setPending([first]); Relay.on = true;
+    let finish;
+    globalThis.fetch = async () => new Promise(resolve => { finish = resolve; });
+    const flight = Relay.flush();
+    Relay._setPending([...Relay.pending(), second]);
+    finish(response(201, { ok: true }));
+    await flight;
+    assert.deepEqual(Relay.pending().map(e => e.id), [second.id]);
+    assert.equal(Relay.confirmed(first.id), true);
+    assert.equal(Relay.confirmed(second.id), false);
+  });
+});
+
+test('a staff-removed retry returns 410 and is removed from the queue and disk', async () => {
+  await withRelay('.removedretry', async () => {
+    const entry = score('gone001'); Store._save([entry]); Relay._setPending([entry]); Relay.on = true;
+    globalThis.fetch = async () => response(410, { ok: false, removed: true });
+    await Relay.flush();
+    assert.equal(Relay.pending().length, 0);
+    assert.equal(Store.countDay(), 0);
+    assert.deepEqual(JSON.parse(mem.get(Store.key())), []);
+    assert.equal(Relay.confirmed(entry.id), false);
+    assert.equal(Relay.retired(entry.id), true);
+  });
+});
+
+test('partial large-day snapshots apply explicit removals without deleting other retained scores', async () => {
+  await withRelay('.partial', async () => {
+    const scores = Array.from({ length: 600 }, (_, i) => score('large' + i, i));
+    const gone = score('gone600', 9999), local = score('local600', 3);
+    Store._save([...scores, gone, local]);
+    Relay._setPending([local]); Relay.on = true;
+    let requested;
+    globalThis.fetch = async url => {
+      requested = url;
+      return response(200, snapshot(scores, { removed: [gone.id], count: 2500, complete: false }));
+    };
+    await Relay.pull();
+    assert.match(requested, /sync=1&limit=2000/);
+    assert.equal(Store.countDay(), 601);
+    assert.ok(!Store.all().some(e => e.id === gone.id));
+    assert.ok(Store.all().some(e => e.id === local.id));
+    assert.equal(Relay.snapshotCount, 2500);
+    assert.equal(Relay.snapshotComplete, false);
+    assert.equal(Relay.confirmed(scores[0].id), true);
+  });
+});
+
+test('a persisted clear removes old pending scores but preserves a run after the cutoff', async () => {
+  await withRelay('.clearcutoff', async () => {
+    const cutoff = Date.now() - 1000;
+    const old = score('before1', 100, { ts: cutoff - 1 }), next = score('after01', 200, { ts: cutoff + 1 });
+    Store._save([old, next]); Relay._setPending([old, next]); Relay.on = true;
+    globalThis.fetch = async () => response(200, snapshot([], { clearedAt: cutoff }));
+    await Relay.pull();
+    assert.deepEqual(Store.all().map(e => e.id), [next.id]);
+    assert.deepEqual(Relay.pending().map(e => e.id), [next.id]);
+  });
+});
+
+test('a stale snapshot and a stale score event cannot undo a newer staff removal', async () => {
+  await withRelay('.stalesnapshot', async () => {
+    const originalEvents = globalThis.EventSource, handlers = new Map();
+    globalThis.EventSource = class { addEventListener(type, fn) { handlers.set(type, fn); } };
+    Relay._events = null;
+    try {
+      const entry = score('stale01');
+      Store._save([entry]); Relay.confirm(entry); Relay.on = true;
+      Relay.listen(() => {});
+      let finish;
+      globalThis.fetch = async () => new Promise(resolve => { finish = resolve; });
+      const pull = Relay.pull();
+      handlers.get('remove')({ data: JSON.stringify({ id: entry.id }) });
+      finish(response(200, snapshot([entry])));
+      await pull;
+      handlers.get('score')({ data: JSON.stringify(entry) });
+      assert.equal(Store.countDay(), 0);
+      assert.equal(Relay.confirmed(entry.id), false);
+      assert.deepEqual(JSON.parse(mem.get(Store.key())), []);
+    } finally {
+      Relay._events = null;
+      if (originalEvents) globalThis.EventSource = originalEvents; else delete globalThis.EventSource;
+    }
+  });
+});
+
+test('confirmation history is bounded while retaining the latest posted score', async () => {
+  await withRelay('.confirmcap', async () => {
+    const current = score('current1');
+    Relay.confirm(current, true);
+    for (let i = 0; i < 2500; i++) Relay.confirm(score('known' + i));
+    assert.equal(Relay.accepted().size, 2000);
+    assert.equal(Relay.confirmed(current.id), true);
+    Relay.retire(current.id); Store.remove(current.id);
+    assert.equal(Relay.confirmed(current.id), false);
+  });
+});
+
+test('stale BroadcastChannel score and sync messages cannot restore a retired score', async () => {
+  await withRelay('.retiredchannel', async () => {
+    const entry = score('retired1');
+    Store._save([entry]); Relay.confirm(entry, true);
+    Relay.retire(entry.id); Store.remove(entry.id);
+    const peer = new BroadcastChannel('skyflick');
+    try {
+      for (const type of ['score', 'sync']) {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => { stop(); reject(new Error('no channel message')); }, 1000);
+          const stop = onChange(msg => {
+            if (msg.type === type && msg.ns === Store.ns) { clearTimeout(timer); stop(); resolve(); }
+          });
+          peer.postMessage({ type, ns: Store.ns, entry });
+        });
+        assert.equal(Store.countDay(), 0, type);
+        assert.equal(Relay.confirmed(entry.id), false, type);
+        assert.deepEqual(JSON.parse(mem.get(Store.key())), [], type);
+      }
+    } finally { peer.close(); }
+  });
+});
+
+test('a day clear removes the last-posted confirmation marker and preserves later confirmations', async () => {
+  await withRelay('.clearmarker', async () => {
+    const cutoff = Date.now() - 1000;
+    const before = score('marker01', 100, { ts: cutoff - 1 });
+    const after = score('marker02', 200, { ts: cutoff + 1 });
+    Store._save([before, after]);
+    Relay.confirm(before, true); Relay.confirm(after);
+    assert.equal(Relay.confirmed(before.id), true);
+    Relay.retireDay(today(), cutoff);
+    Store.clearDay(today(), cutoff);
+    assert.equal(Relay.confirmed(before.id), false);
+    assert.equal(Relay.confirmed(after.id), true);
+    assert.deepEqual(Store.all().map(e => e.id), [after.id]);
+    Relay.confirm(before, true);
+    assert.equal(Relay.confirmed(before.id), false);
+  });
 });

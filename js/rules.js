@@ -6,8 +6,8 @@ export const STORM_PENALTY = 300;
 export const COMET_POINTS = 500;
 export const ANON = '???';
 
-// A reaction faster than this is a lucky click or a guess, not a reaction. It still scores,
-// but it is not shown as the "fastest flick".
+// Display filter for very short samples, including anticipatory clicks. These hits still score.
+// This is a game policy, not a measured limit on human reaction time.
 export const REACTION_FLOOR_MS = 120;
 
 export const TITLES = [
@@ -55,8 +55,8 @@ export function median(list) {
   return Math.round(s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2);
 }
 
-// Flick time is measured in the FLICK phase only: one cloud on screen, so the time from
-// "cloud appears" to "cloud popped" is a real reaction plus a real flick.
+// Flick time covers the FLICK phase only: browser time from the first drawn cloud frame to input.
+// It includes aiming and input/display timing; it is not a laboratory reaction-time measurement.
 export function flickStats(rts, floor = REACTION_FLOOR_MS) {
   const real = rts.filter(v => v >= floor);
   return { median: median(real), fastest: real.length ? Math.min(...real) : 0 };

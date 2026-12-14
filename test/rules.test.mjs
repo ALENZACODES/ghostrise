@@ -67,7 +67,7 @@ test('median', () => {
   assert.equal(R.median([300, 400, 500, 1000]), 450);
 });
 
-test('flick stats: clicks faster than a reaction can be do not count as the fastest flick', () => {
+test('flick stats: the 120 ms display filter applies to median and fastest', () => {
   assert.deepEqual(R.flickStats([]), { median: 0, fastest: 0 });
   assert.deepEqual(R.flickStats([96, 310, 290, 330]), { median: 310, fastest: 290 });
   assert.deepEqual(R.flickStats([40, 60]), { median: 0, fastest: 0 });

@@ -1,47 +1,118 @@
-// Local leaderboard. Lives in localStorage, so it works with no network.
-// Every change is broadcast so a second window (board.html) on the same machine updates live.
+// Local scores and the optional booth relay. One play window per browser profile;
+// use the relay when several play stations share a leaderboard.
 import { cleanName } from './rules.js';
 
 const BASE = 'skyflick.v1.scores';
+const LIVE = 'skyflick.v1.live';
 const STATION_KEY = 'skyflick.v1.stationKey';
 const CAP = 2000;
-const bc = ('BroadcastChannel' in globalThis) ? new BroadcastChannel('skyflick') : null;
-if (bc && typeof bc.unref === 'function') bc.unref(); // Node only (unit tests): do not keep the process alive
+let bc = null;
+try { if (typeof BroadcastChannel === 'function') bc = new BroadcastChannel('skyflick'); } catch (e) { /* use storage events when the channel is blocked */ }
+if (bc && typeof bc.unref === 'function') bc.unref();
+const listeners = new Set();
+const memory = new Map();
+let stationKeyInMemory = '';
 
 function post(msg) { if (bc) bc.postMessage(msg); }
+function notify(msg) { for (const fn of listeners) fn(msg); }
 
 export function today(d = new Date()) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
 function wellFormed(e) {
-  return e && typeof e.id === 'string' && typeof e.day === 'string' && Number.isFinite(e.score) && Number.isFinite(e.ts);
+  return e && typeof e.id === 'string' && /^[a-z0-9]{4,24}$/.test(e.id)
+    && typeof e.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.day)
+    && Number.isSafeInteger(e.score) && e.score >= 0 && e.score <= 1000000
+    && Number.isSafeInteger(e.ts) && e.ts >= 0;
+}
+
+function cleanList(list) {
+  const seen = new Set(), out = [];
+  for (const e of list) {
+    if (!wellFormed(e) || seen.has(e.id)) continue;
+    seen.add(e.id);
+    const score = { ...e, name: cleanName(e.name) };
+    for (const [key, max] of [['acc', 100], ['rt', 60000], ['bestRt', 60000], ['combo', 10000], ['storms', 10000]]) {
+      score[key] = Number.isFinite(e[key]) ? Math.max(0, Math.min(max, Math.floor(e[key]))) : 0;
+    }
+    out.push(score);
+  }
+  return out;
+}
+
+function recordFor(key) {
+  if (!memory.has(key)) memory.set(key, { list: [], dirty: false, removed: new Set(), persistent: true });
+  return memory.get(key);
+}
+
+// A failed write remains authoritative in this tab. Re-reading an older disk copy must never
+// throw away a score, or resurrect a removal, just because storage is full or blocked.
+function readList(key) {
+  const rec = recordFor(key);
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+    if (!Array.isArray(parsed)) throw new Error('invalid score list');
+    const disk = cleanList(parsed);
+    rec.list = rec.dirty ? cleanList([...rec.list, ...disk]).filter(e => !rec.removed.has(e.id)) : disk;
+    rec.persistent = !rec.dirty;
+  } catch (e) {
+    rec.persistent = false;
+  }
+  return rec;
+}
+
+function writeList(key, list) {
+  const rec = recordFor(key), ids = new Set(list.map(e => e.id));
+  for (const e of rec.list) if (!ids.has(e.id)) rec.removed.add(e.id);
+  for (const id of ids) rec.removed.delete(id);
+  rec.list = list;
+  try {
+    localStorage.setItem(key, JSON.stringify(list));
+    rec.dirty = false; rec.persistent = true; rec.removed.clear();
+  } catch (e) {
+    rec.dirty = true; rec.persistent = false;
+  }
+  return rec;
+}
+
+function ranking(a, b) { return b.score - a.score || a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }
+
+// Keep today's best ten even after a long day reaches the cap. The rest are the newest scores.
+// Counts and averages describe this retained list; the relay keeps its complete score log.
+function trim(list) {
+  if (list.length <= CAP) return list;
+  const leaders = list.filter(e => e.day === today()).sort(ranking).slice(0, 10);
+  const ids = new Set(leaders.map(e => e.id));
+  return leaders.concat(list.filter(e => !ids.has(e.id)).sort((a, b) => b.ts - a.ts).slice(0, CAP - leaders.length));
 }
 
 export const Store = {
   ns: '',
+  cap: CAP,
+  persistent: true,
   _list: null, _listKey: '', _tops: new Map(),
   key() { return BASE + this.ns; },
   invalidate() { this._list = null; this._tops.clear(); },
 
-  // The parsed list is kept in memory. The title and results screens ask for the top scores on every
-  // frame, and parsing a full day of scores 60 times a second is what would slow a booth down by the
-  // afternoon. Treat the array and its entries as read-only; every write goes through _save().
+  // The parsed list is cached between writes, including on title and results animation frames.
   all() {
-    const k = this.key();
-    if (this._list && this._listKey === k) return this._list;
-    let list = [];
-    try { const v = JSON.parse(localStorage.getItem(k) || '[]'); if (Array.isArray(v)) list = v; } catch (e) { /* damaged or blocked storage: start empty */ }
-    this._list = list; this._listKey = k; this._tops.clear();
-    return list;
+    const key = this.key();
+    if (this._list && this._listKey === key) return this._list;
+    const rec = readList(key);
+    this.persistent = rec.persistent;
+    this._list = trim(rec.list); this._listKey = key; this._tops.clear();
+    return this._list;
   },
   _save(list) {
-    if (list.length > CAP) list = [...list].sort((a, b) => b.ts - a.ts).slice(0, CAP);
-    try { localStorage.setItem(this.key(), JSON.stringify(list)); } catch (e) { /* storage full or blocked: keep playing */ }
+    list = trim(cleanList(list));
+    const rec = writeList(this.key(), list);
+    this.persistent = rec.persistent;
     this._list = list; this._listKey = this.key(); this._tops.clear();
     return list;
   },
-  // Writers re-read storage first, so a score another window saved a moment ago is never overwritten.
+  // Re-read before a mutation to include completed writes from the other screen.
+  // localStorage does not provide a transaction across two simultaneous play windows.
   _fresh() { this.invalidate(); return this.all(); },
 
   add(entry) {
@@ -52,50 +123,44 @@ export const Store = {
     Relay.push(e);
     return e;
   },
-  // Add scores that came from the booth relay (other play stations). Returns how many were new.
-  merge(list) {
+  merge(list, broadcast = true) {
     const all = this._fresh(), ids = new Set(all.map(e => e.id)), fresh = [];
-    for (const e of list) {
-      if (!wellFormed(e) || ids.has(e.id)) continue;
-      ids.add(e.id);
-      fresh.push({ ...e, name: cleanName(e.name) });
+    for (const e of cleanList(list)) {
+      if (ids.has(e.id) || (Relay.expected && Relay.isRetired(e))) continue;
+      ids.add(e.id); fresh.push(e);
     }
     if (fresh.length) {
       this._save(all.concat(fresh));
-      post({ type: 'sync', ns: this.ns, entry: fresh[fresh.length - 1] });
+      if (broadcast) post({ type: 'sync', ns: this.ns, entry: fresh[fresh.length - 1] });
     }
     return fresh.length;
   },
-  // Make this machine's copy of one day match the relay's. `complete` says the relay sent the whole
-  // day, so a score it no longer has was removed by staff and goes from this screen too. Scores still
-  // waiting to be uploaded (`keep`) and scores from the last few seconds are never touched. An empty
-  // answer removes nothing unless the relay says staff cleared the day (`clearedAt`): a relay that was
-  // started on the wrong scores file must not wipe every station's board.
+  // Only a complete snapshot can remove scores by absence. Recent and queued local scores stay;
+  // explicit staff removals and clear watermarks are applied separately, even on a partial day.
   sync(day, list, complete, keep = new Set(), since = Date.now(), clearedAt = 0) {
     let changed = this.merge(list);
     if (!complete) return changed;
     const onRelay = new Set(list.filter(wellFormed).map(e => e.id));
     const all = this.all();
-    const gone = e => onRelay.size ? !onRelay.has(e.id) : e.ts < clearedAt;
+    const gone = e => onRelay.size ? !onRelay.has(e.id) : e.ts <= clearedAt && clearedAt > 0;
     const kept = all.filter(e => e.day !== day || !gone(e) || keep.has(e.id) || e.ts > since - 15000);
     if (kept.length !== all.length) {
       changed += all.length - kept.length;
       this._save(kept);
-      post({ type: 'reset', ns: this.ns });
+      post({ type: 'refresh', ns: this.ns });
     }
     return changed;
   },
   top(day = today(), n = 10) {
-    const k = day + '|' + n;
-    let hit = this._tops.get(k);
+    const key = day + '|' + n;
+    let hit = this._tops.get(key);
     if (!hit || this._listKey !== this.key() || !this._list) {
-      hit = this.all().filter(e => e.day === day).sort((a, b) => b.score - a.score || a.ts - b.ts).slice(0, n);
-      this._tops.set(k, hit);
+      hit = this.all().filter(e => e.day === day).sort(ranking).slice(0, n);
+      this._tops.set(key, hit);
     }
     return hit;
   },
   rankOf(e) { return this.top(e.day, Infinity).findIndex(x => x.id === e.id) + 1; },
-  // Rank a score would hold right now if it were saved (used for the live row on the board).
   rankFor(score, day = today()) {
     let rank = 1;
     for (const e of this.top(day, Infinity)) { if (e.score >= score) rank++; else break; }
@@ -103,160 +168,286 @@ export const Store = {
   },
   countDay(day = today()) { return this.top(day, Infinity).length; },
   dayStats(day = today()) {
-    const l = this.top(day, Infinity);
-    if (!l.length) return { runs: 0, bestRt: 0, avgAcc: 0, best: 0 };
-    const rts = l.map(e => e.bestRt).filter(x => x > 0);
+    const list = this.top(day, Infinity);
+    if (!list.length) return { runs: 0, bestRt: 0, avgAcc: 0, best: 0 };
+    const rts = list.map(e => e.bestRt).filter(v => v > 0);
     return {
-      runs: l.length,
-      best: l[0].score,
+      runs: list.length, best: list[0].score,
       bestRt: rts.length ? Math.min(...rts) : 0,
-      avgAcc: Math.round(l.reduce((s, e) => s + (e.acc || 0), 0) / l.length)
+      avgAcc: Math.round(list.reduce((sum, e) => sum + e.acc, 0) / list.length)
     };
   },
-  clearDay(day = today()) {
-    this._save(this._fresh().filter(e => e.day !== day));
-    post({ type: 'reset', ns: this.ns });
+  clearDay(day = today(), cutoff = Date.now(), broadcast = true) {
+    const all = this._fresh(), kept = all.filter(e => e.day !== day || e.ts > cutoff);
+    if (kept.length !== all.length) this._save(kept);
+    Relay.unqueueDay(day, cutoff);
+    if (broadcast) post({ type: 'reset', ns: this.ns, day, clearedAt: cutoff });
   },
-  // Staff: take one score off the board.
-  remove(id) {
-    const all = this._fresh(), kept = all.filter(e => e.id !== id);
-    Relay.unqueue(id);
+  remove(id, broadcast = true) {
+    return this.removeMany([id], broadcast) > 0;
+  },
+  removeMany(ids, broadcast = true) {
+    const gone = new Set(ids), all = this._fresh(), kept = all.filter(e => !gone.has(e.id));
+    Relay.unqueueMany(gone);
     if (kept.length === all.length) return false;
     this._save(kept);
-    post({ type: 'remove', ns: this.ns, id });
-    return true;
+    if (broadcast) post({ type: 'removes', ns: this.ns, ids: [...gone] });
+    return all.length - kept.length;
   },
-  // Today's scores as CSV. Pass null for every day still stored on this machine.
   csv(day = today()) {
     const rows = [['day', 'time', 'name', 'score', 'accuracy', 'flick_ms', 'fastest_flick_ms', 'max_combo', 'storms_hit']];
     const list = this.all().filter(e => day === null || e.day === day).sort((a, b) => a.ts - b.ts);
     for (const e of list) {
-      rows.push([e.day, new Date(e.ts).toLocaleTimeString('en-GB'), e.name, e.score, e.acc, e.rt || '', e.bestRt || '', e.combo, e.storms === undefined ? '' : e.storms]);
+      rows.push([e.day, new Date(e.ts).toLocaleTimeString('en-GB'), e.name, e.score, e.acc, e.rt || '', e.bestRt || '', e.combo, e.storms]);
     }
-    return rows.map(r => r.join(',')).join('\r\n');
+    return rows.map(row => row.join(',')).join('\r\n');
   }
 };
 
-// Live state of the run in progress, for the leaderboard screen. Nothing is stored.
-export function live(msg) { post({ type: 'live', ns: Store.ns, ...msg }); }
-
-// Another window on this machine changed the scores: drop the cached copy before anyone reads it.
-if (bc) bc.addEventListener('message', ev => { if (ev.data && ev.data.type !== 'live') Store.invalidate(); });
-if (typeof addEventListener === 'function') addEventListener('storage', ev => { if (!ev.key || ev.key.startsWith(BASE)) Store.invalidate(); });
-
-export function onChange(fn) {
-  if (bc) bc.addEventListener('message', ev => fn(ev.data));
-  if (typeof addEventListener === 'function') addEventListener('storage', ev => { if (ev.key && ev.key.startsWith(BASE)) fn({ type: 'storage' }); });
+// Live data is transient. The storage-event fallback is used only without BroadcastChannel.
+export function live(msg) {
+  const message = { type: 'live', ns: Store.ns, ...msg };
+  if (bc) post(message);
+  else {
+    try { localStorage.setItem(LIVE + Store.ns, JSON.stringify({ ...message, at: Date.now() })); } catch (e) { /* no cross-window channel */ }
+  }
 }
 
-// A station is given its key once, in the link staff open (?booth&key=...). It is kept on the machine
-// and taken out of the address bar straight away.
+function receive(msg) {
+  if (!msg) return;
+  if (msg.ns === Store.ns && msg.type !== 'live') {
+    Store.invalidate();
+    // Also carry the score itself: a storage failure in the play window must not hide it from an
+    // already-open board. This does not make a memory-only score durable.
+    if ((msg.type === 'score' || msg.type === 'sync') && wellFormed(msg.entry)) Store.merge([msg.entry], false);
+    if (msg.type === 'remove' || msg.type === 'removes') {
+      const ids = msg.type === 'remove' ? [msg.id] : Array.isArray(msg.ids) ? msg.ids : [];
+      if (Relay.expected) for (const id of ids) Relay.retire(id);
+      Store.removeMany(ids, false);
+    }
+    if (msg.type === 'reset' && msg.day) {
+      const cutoff = msg.clearedAt || Date.now();
+      if (Relay.expected) Relay.retireDay(msg.day, cutoff);
+      Store.clearDay(msg.day, cutoff, false);
+    }
+  }
+  notify(msg);
+}
+if (bc) bc.addEventListener('message', ev => receive(ev.data));
+if (typeof addEventListener === 'function') addEventListener('storage', ev => {
+  if (ev.key && ev.key.startsWith(LIVE)) {
+    if (!bc && ev.newValue) { try { receive(JSON.parse(ev.newValue)); } catch (e) { /* invalid live message */ } }
+  } else if (!ev.key || ev.key === Store.key()) {
+    Store.invalidate(); notify({ type: 'storage', ns: Store.ns });
+  }
+});
+export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
 (function takeStationKey() {
   if (typeof location === 'undefined' || typeof history === 'undefined') return;
-  const p = new URLSearchParams(location.search);
-  if (!p.has('key')) return;
-  try { localStorage.setItem(STATION_KEY, p.get('key')); } catch (e) { /* blocked storage: the relay will refuse and say so */ }
-  p.delete('key');
-  const q = p.toString().replace(/=(?=&|$)/g, '');
-  history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+  const params = new URLSearchParams(location.search);
+  if (!params.has('key')) return;
+  stationKeyInMemory = params.get('key') || '';
+  try { localStorage.setItem(STATION_KEY, stationKeyInMemory); } catch (e) { /* usable until this tab closes */ }
+  params.delete('key');
+  const query = params.toString().replace(/=(?=&|$)/g, '');
+  history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + location.hash);
 })();
 
-// Optional booth relay (server/ in this repo). When the game is served by the relay, every station
-// sends its scores there and takes everyone else's, so one board covers the whole booth. The relay
-// marks the pages it serves; on GitHub Pages or any plain host there is no mark, nothing is asked
-// for, and the game stays local-only.
-export const Relay = {
-  expected: false, // this page was served by a booth relay
-  on: false,       // the relay answered its last check
-  needsKey: false, // the relay refused our scores: station key missing or wrong
-  queued: 0,       // scores waiting to be uploaded
-  _busy: false, _again: false, _timer: null,
+// Cover the entire response, not just the headers. A stalled body must release the upload lock.
+async function requestJSON(url, options, timeout) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => { controller.abort(); reject(new Error('relay timeout')); }, timeout);
+  });
+  try {
+    return await Promise.race([deadline, (async () => {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      let data = null;
+      try { data = await response.json(); } catch (e) { if (response.ok) throw e; }
+      return { response, data };
+    })()]);
+  } finally { clearTimeout(timer); }
+}
 
+export const Relay = {
+  expected: false,
+  on: false,
+  needsKey: false,
+  queued: 0,
+  queuePersistent: true,
+  lastError: '',
+  snapshotDay: '', snapshotCount: 0, snapshotComplete: false,
+  timeoutMs: 5000,
+  _busy: false, _again: false, _timer: null, _tick: null, _events: null,
+  _accepted: new Map(), _lastAccepted: new Map(), _retired: new Map(),
+
+  accepted() {
+    const key = Store.key();
+    if (!this._accepted.has(key)) this._accepted.set(key, new Map());
+    return this._accepted.get(key);
+  },
+  retirements() {
+    const key = Store.key();
+    if (!this._retired.has(key)) this._retired.set(key, { ids: new Set(), days: new Map() });
+    return this._retired.get(key);
+  },
+  retire(id) { this.retirements().ids.add(id); },
+  retireDay(day, cutoff) {
+    const days = this.retirements().days;
+    days.set(day, Math.max(days.get(day) || 0, cutoff));
+  },
+  retired(id) { return this.retirements().ids.has(id); },
+  isRetired(entry) {
+    const retired = this.retirements(), cutoff = retired.days.get(entry.day);
+    return retired.ids.has(entry.id) || (cutoff !== undefined && entry.ts <= cutoff);
+  },
+  confirm(entry, posted = false) {
+    if (!wellFormed(entry) || this.isRetired(entry)) return;
+    const accepted = this.accepted();
+    accepted.set(entry.id, entry);
+    while (accepted.size > CAP) accepted.delete(accepted.keys().next().value);
+    if (posted) this._lastAccepted.set(Store.key(), entry);
+  },
+  confirmed(id) { return !this.retired(id) && (this.accepted().has(id) || this._lastAccepted.get(Store.key())?.id === id); },
   pendingKey() { return Store.key() + '.pending'; },
-  pending() { try { const v = JSON.parse(localStorage.getItem(this.pendingKey()) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } },
+  pending() {
+    const rec = readList(this.pendingKey());
+    this.queuePersistent = rec.persistent; this.queued = rec.list.length;
+    return [...rec.list];
+  },
   _setPending(list) {
-    list = list.slice(-500);
-    try { localStorage.setItem(this.pendingKey(), JSON.stringify(list)); } catch (e) { /* ignore */ }
-    this.queued = list.length;
+    // Unconfirmed scores are never silently truncated, even if the display has reached its cap.
+    const rec = writeList(this.pendingKey(), cleanList(list));
+    this.queuePersistent = rec.persistent; this.queued = rec.list.length;
   },
   unqueue(id) {
-    if (!this.expected) return;
-    const p = this.pending(), kept = p.filter(e => e.id !== id);
-    if (kept.length !== p.length) this._setPending(kept);
+    this.unqueueMany(new Set([id]));
   },
-  stationKey() { try { return localStorage.getItem(STATION_KEY) || ''; } catch (e) { return ''; } },
-
+  unqueueMany(ids) {
+    for (const id of ids) this.accepted().delete(id);
+    if (ids.has(this._lastAccepted.get(Store.key())?.id)) this._lastAccepted.delete(Store.key());
+    if (!this.expected) return;
+    const list = this.pending(), kept = list.filter(e => !ids.has(e.id));
+    if (kept.length !== list.length) this._setPending(kept);
+  },
+  unqueueDay(day, cutoff) {
+    for (const entry of this.accepted().values()) if (entry.day === day && entry.ts <= cutoff) this.accepted().delete(entry.id);
+    const last = this._lastAccepted.get(Store.key());
+    if (last && last.day === day && last.ts <= cutoff) this._lastAccepted.delete(Store.key());
+    if (!this.expected) return;
+    const list = this.pending(), kept = list.filter(e => e.day !== day || e.ts > cutoff);
+    if (kept.length !== list.length) this._setPending(kept);
+  },
+  stationKey() {
+    try { return localStorage.getItem(STATION_KEY) || stationKeyInMemory; } catch (e) { return stationKeyInMemory; }
+  },
+  status() { notify({ type: 'status', ns: Store.ns }); },
   async check() {
     try {
-      const r = await fetch('api/health', { cache: 'no-store' });
-      const j = r.ok ? await r.json() : {};
-      this.on = j.name === 'skyflick-relay';
-    } catch (e) { this.on = false; }
+      const { response, data } = await requestJSON('api/health', { cache: 'no-store' }, this.timeoutMs);
+      this.on = !!(response.ok && data && data.name === 'skyflick-relay');
+      if (!this.on) this.lastError = 'Relay unavailable';
+    } catch (e) { this.on = false; this.lastError = 'Relay unavailable'; }
+    this.status();
     return this.on;
   },
-  // Call once per page. Keeps checking every 10 seconds, so a station that started while the relay
-  // laptop was closed joins the board as soon as the laptop is back.
   async detect() {
-    if (typeof document === 'undefined' || !document.querySelector('meta[name="skyflick-relay"]')) return false;
+    if (Store.ns || typeof document === 'undefined' || !document.querySelector('meta[name="skyflick-relay"]')) return false;
+    if (typeof location !== 'undefined') {
+      const params = new URLSearchParams(location.search);
+      if (params.has('soak') || params.has('capture')) return false;
+    }
     this.expected = true;
-    this.queued = this.pending().length;
+    this.pending();
     await this.tick();
     if (!this._timer) this._timer = setInterval(() => this.tick(), 10000);
     return this.on;
   },
   async tick() {
-    if (await this.check()) { await this.flush(); await this.pull(); }
+    if (this._tick) return this._tick;
+    this._tick = (async () => {
+      if (await this.check()) { await this.flush(); if (this.on) await this.pull(); }
+    })();
+    try { await this._tick; } finally { this._tick = null; }
   },
-  push(e) {
+  push(entry) {
     if (!this.expected) return;
-    const p = this.pending(); p.push(e);
-    this._setPending(p);
-    this.flush();
+    this._setPending([...this.pending(), entry]);
+    void this.flush();
   },
   async flush() {
     if (!this.on) return;
     if (this._busy) { this._again = true; return; }
     this._busy = true;
+    const ns = Store.ns, done = new Set(), removed = [];
+    let error = '', refused = false;
     try {
-      const headers = { 'Content-Type': 'application/json' };
-      const key = this.stationKey();
+      const headers = { 'Content-Type': 'application/json' }, key = this.stationKey();
       if (key) headers['X-Station-Key'] = key;
-      const done = new Set();
-      let refused = false;
-      for (const e of this.pending()) {
+      for (const entry of this.pending()) {
         try {
-          const r = await fetch('api/scores', { method: 'POST', headers, body: JSON.stringify(e) });
-          if (r.status === 401 || r.status === 403) { refused = true; break; } // wrong or missing station key: keep every score and tell staff
-          if (r.status >= 500) break;                                          // relay trouble: try again later
-          done.add(e.id);                                                      // saved, or a record the relay will never accept
-        } catch (err) { break; }                                               // network down: try again later
+          const { response, data } = await requestJSON('api/scores', { method: 'POST', headers, body: JSON.stringify(entry) }, this.timeoutMs);
+          if (Store.ns !== ns) return;
+          if (response.status === 401 || response.status === 403) { refused = true; error = 'Station key required'; break; }
+          if (response.status === 410 && data && data.removed === true) { done.add(entry.id); removed.push(entry.id); this.retire(entry.id); continue; }
+          if ((response.status === 200 || response.status === 201) && data && data.ok === true) {
+            done.add(entry.id); this.confirm(entry, true);
+          } else {
+            error = 'Score not confirmed (' + response.status + ')';
+            if (response.status >= 500 || response.status === 429) { this.on = false; break; }
+          }
+        } catch (e) { this.on = false; error = 'Relay unavailable'; break; }
       }
+      if (Store.ns !== ns) return;
       this.needsKey = refused;
       if (done.size) this._setPending(this.pending().filter(e => !done.has(e.id)));
+      if (removed.length) Store.removeMany(removed);
+      this.lastError = error;
     } finally {
       this._busy = false;
-      if (this._again) { this._again = false; this.flush(); }
+      this.status();
+      if (this._again) { this._again = false; void this.flush(); }
     }
   },
   async pull() {
     if (!this.on) return;
-    const day = today(), since = Date.now();
-    const keep = new Set(this.pending().map(e => e.id));
+    const ns = Store.ns, day = today(), since = Date.now();
     try {
-      const r = await fetch('api/scores?limit=500&day=' + day, { cache: 'no-store' });
-      if (!r.ok) return;
-      const list = await r.json();
-      const clearedAt = Number(r.headers.get('X-Cleared-At')) || 0; // set once staff have cleared this day
-      if (Array.isArray(list)) Store.sync(day, list, list.length < 500, keep, since, clearedAt);
-    } catch (e) { /* offline: the local board still works */ }
+      const { response, data } = await requestJSON('api/scores?sync=1&limit=2000&day=' + day, { cache: 'no-store' }, this.timeoutMs);
+      if (Store.ns !== ns) return;
+      if (!response.ok || !data || !Array.isArray(data.scores) || !Array.isArray(data.removed)
+          || !Number.isSafeInteger(data.count) || data.count < 0 || typeof data.complete !== 'boolean'
+          || !Number.isSafeInteger(data.clearedAt) || data.clearedAt < 0) throw new Error('invalid relay snapshot');
+      const removed = data.removed.filter(id => typeof id === 'string');
+      for (const id of removed) this.retire(id);
+      if (removed.length) Store.removeMany(removed);
+      if (data.clearedAt > 0) { this.retireDay(day, data.clearedAt); Store.clearDay(day, data.clearedAt); }
+      const keep = new Set(this.pending().map(e => e.id));
+      const scores = data.scores.filter(entry => wellFormed(entry) && !this.isRetired(entry));
+      Store.sync(day, scores, data.complete, keep, since, data.clearedAt);
+      for (const entry of data.scores) this.confirm(entry);
+      this.snapshotDay = day; this.snapshotCount = data.count; this.snapshotComplete = data.complete;
+      this.on = true;
+      if (!this.queued) this.lastError = '';
+    } catch (e) { this.on = false; this.lastError = 'Relay unavailable'; }
+    this.status();
   },
-  // Live push from the relay to a leaderboard screen: new scores, removed scores, a cleared day.
   listen(fn) {
-    if (!this.expected || !('EventSource' in globalThis)) return;
+    if (!this.expected || !('EventSource' in globalThis) || this._events) return;
     const read = ev => { try { return JSON.parse(ev.data); } catch (e) { return null; } };
-    const es = new EventSource('api/events');
-    es.addEventListener('score', ev => { const e = read(ev); if (e && Store.merge([e])) fn({ type: 'score', entry: e }); });
-    es.addEventListener('remove', ev => { const m = read(ev); if (m && Store.remove(m.id)) fn({ type: 'remove' }); });
-    es.addEventListener('reset', ev => { const m = read(ev); if (m && m.day) { Store.clearDay(m.day); fn({ type: 'reset' }); } });
+    const es = this._events = new EventSource('api/events');
+    es.addEventListener('open', () => { void this.tick().then(() => fn({ type: 'status' })); });
+    es.addEventListener('error', () => { this.on = false; this.lastError = 'Relay connection lost'; fn({ type: 'status' }); });
+    es.addEventListener('score', ev => {
+      const entry = read(ev);
+      if (wellFormed(entry) && !this.isRetired(entry)) { this.confirm(entry); if (Store.merge([entry])) fn({ type: 'score', entry }); }
+    });
+    es.addEventListener('remove', ev => { const msg = read(ev); if (msg && typeof msg.id === 'string') { this.retire(msg.id); Store.remove(msg.id); fn({ type: 'remove' }); } });
+    es.addEventListener('reset', ev => {
+      const msg = read(ev);
+      if (msg && msg.day && Number.isSafeInteger(msg.clearedAt) && msg.clearedAt > 0) { this.retireDay(msg.day, msg.clearedAt); Store.clearDay(msg.day, msg.clearedAt); fn({ type: 'reset' }); }
+    });
   }
 };
