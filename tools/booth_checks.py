@@ -29,6 +29,7 @@ results = []
 STATE = """() => { const k = window.__skyflick, g = k.g; return { state: k.state, stateT: k.stateT, initials: k.initials,
   last: k.lastEntry ? { name: k.lastEntry.name, score: k.lastEntry.score, rt: k.lastEntry.rt, bestRt: k.lastEntry.bestRt, pace: k.lastEntry.pace || '', sky: k.lastEntry.sky, rules: k.lastEntry.rules } : null,
   saved: k.Store.all().length, buttons: k.buttons, sky: k.sky, link: k.link, race: k.race, report: k.report,
+  climb: k.climb ? { gain: k.climb.gain, broke: k.climb.broke, total: k.climb.to.total } : null, since: k.since,
   turns: k.Turns.all().map(t => t.out),
   g: g ? { t: g.t, score: g.score, combo: g.combo, hits: g.hits, shots: g.shots, stormHits: g.stormHits, flick: g.flick.slice(-3), phase: g.phase,
     mode: g.mode, field: g.field.length, place: g.race ? g.race.place : 0,
@@ -229,6 +230,8 @@ def run_a(g):
     ok('the results carry a flight report: one line for each phase and a tip',
        all(1 <= (rep.get(k) or {}).get('pips', 0) <= 5 for k in ('flick', 'track', 'storm')) and 'median' in rep['flick']['line'] and 'dodged' in rep['storm']['line'] and len(rep.get('tip', '')) > 10, rep)
     ok('the race against the host has a verdict', s['race'] and s['race']['mode'] == 'house' and s['race']['label'] == 'NIM', s['race'])
+    ok('a booth flight adds its whole score to the climb, and a first flight has no earlier one to compare',
+       s['climb'] and s['climb']['gain'] == last['score'] and s['climb']['total'] == last['score'] and s['since'] is None, (s['climb'], s['since']))
     link = urllib.parse.urlsplit(s['link'])
     query = urllib.parse.parse_qs(link.query)
     ok('the take-home link preserves this sky and rules version within the encoder capacity',
@@ -315,6 +318,20 @@ def handoff_and_clock_checks(g):
     ok('the turn log counts played turns, times them and stores no initials',
        log['sum']['started'] == 9 and log['sum']['played'] == 5 and log['sum']['medianReady'] > 10000 and log['csv'] == 10 and 'SKY' not in log['text'], log['sum'])
 
+    # the same initials come back: the results compare this flight with their last one
+    g.start()
+    g.pop(2)
+    g.until(lambda s: s['state'] == 'entry', limit_s=20, step=250)
+    g.run(700)
+    for letter in 'SKY':
+        g.page.keyboard.press(letter)
+    g.press('SAVE SCORE')
+    s = g.st()
+    ok('a returning pilot is compared with the last flight under the same initials',
+       s['state'] == 'results' and s['since'] and s['since']['name'] == 'SKY' and s['since']['flight'] == 2, s['since'])
+    g.run(20500)
+    ok('the comparison and the lift leave with the fan', g.st()['state'] == 'attract' and g.st()['since'] is None and g.st()['climb'] is None)
+
 
 def board_checks(b):
     ctx = b.new_context(viewport={'width': 1920, 'height': 1080})
@@ -330,8 +347,11 @@ def board_checks(b):
         bd.set_viewport_size({'width': w, 'height': h})
         bd.goto(BASE + '/board.html')
         bd.wait_for_timeout(400)
-        m = bd.evaluate("""() => { const lis = [...document.querySelectorAll('#list li')]; return { rows: lis.length, visible: lis.filter(li => { const r = li.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.height > 20; }).length, footer: document.querySelector('footer').getBoundingClientRect().bottom <= innerHeight, staffHint: /Shift/.test(document.querySelector('footer').textContent) }; }""")
+        m = bd.evaluate("""() => { const lis = [...document.querySelectorAll('#list li')]; const side = document.querySelector('aside').getBoundingClientRect();
+          const cut = [...document.querySelectorAll('aside > .card')].filter(c => getComputedStyle(c).display !== 'none').filter(c => { const r = c.getBoundingClientRect(); return r.bottom > side.bottom + 1 || r.right > side.right + 1 || c.scrollWidth > c.clientWidth + 1; }).map(c => c.id);
+          return { rows: lis.length, visible: lis.filter(li => { const r = li.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.height > 20; }).length, footer: document.querySelector('footer').getBoundingClientRect().bottom <= innerHeight, staffHint: /Shift/.test(document.querySelector('footer').textContent), cut }; }""")
         ok(f'leaderboard screen shows all ten rows at {w}x{h}', m['rows'] == 10 and m['visible'] == 10 and m['footer'], m)
+        ok(f'no card beside the list is cut off at {w}x{h}', not m['cut'], m['cut'])
         if w == 1920:
             ok('the public leaderboard screen shows no staff keys', not m['staffHint'])
         bd.close()
@@ -343,6 +363,10 @@ def board_checks(b):
     scoped = bd.evaluate("""() => ({ names: [...document.querySelectorAll('#list li .n')].map(n => n.textContent), count: document.querySelector('#runs').textContent })""")
     ok('the board excludes other skies and legacy scores from both ranks and statistics',
        'ALT' not in scoped['names'] and 'OLD' not in scoped['names'] and scoped['count'] == '12', scoped)
+    climb = bd.evaluate("""() => ({ alt: document.querySelector('#alt').textContent, next: document.querySelector('#altnext').textContent,
+      bar: parseFloat(document.querySelector('#altbar').style.width), live: parseFloat(document.querySelector('#altlive').style.width) })""")
+    ok('the climb adds up the twelve flights on this sky and names the next layer',
+       climb['alt'] == '515,400' and climb['next'] == 'LOW ORBIT 800,000' and 28 < climb['bar'] < 30 and climb['live'] == 0, climb)
     pg.bring_to_front()
     pg.mouse.click(960, 460)
     pg.wait_for_timeout(3600)  # countdown plus a second of play, in real time
@@ -352,17 +376,24 @@ def board_checks(b):
     pg.wait_for_timeout(500)
     live = bd.evaluate("""() => { const li = document.querySelector('#list li.live'); return li ? { text: li.textContent, rows: document.querySelectorAll('#list li').length, card: document.querySelector('#ltitle').textContent, bar: !document.querySelector('#lbarwrap').hidden } : null; }""")
     ok('the run in progress shows as a live row on the leaderboard screen', live and 'NOW FLYING' in live['text'] and live['rows'] == 10 and live['card'] == 'NOW FLYING' and live['bar'], live)
+    lift = bd.evaluate("""() => ({ live: parseFloat(document.querySelector('#altlive').style.width), note: document.querySelector('#altnote').textContent,
+      on: document.querySelector('#climb').classList.contains('lifting'), alt: document.querySelector('#alt').textContent })""")
+    ok('a flight in the air shows on the climb before it is saved', lift['live'] > 0 and 'in flight' in lift['note'] and lift['on'] and lift['alt'] == '515,400', lift)
     pg.wait_for_timeout(2200)  # past second three of the run, when places are called
     chase = bd.evaluate("""() => ({ lanes: !document.querySelector('#chase').hidden, rival: document.querySelector('#cname').textContent, head: document.querySelector('#lname').textContent,
       row: (document.querySelector('#list li.live') || {}).textContent || '', you: parseFloat(document.querySelector('#ybar').style.width), other: parseFloat(document.querySelector('#cbar').style.width) })""")
     ok('the leaderboard screen shows the chase: a place on pace and two lanes', chase['lanes'] and chase['rival'].startswith('T') and chase['head'].startswith('ON PACE FOR #') and 'on pace' in chase['row'] and max(chase['you'], chase['other']) == 100, chase)
+    full = bd.evaluate("""() => { const side = document.querySelector('aside').getBoundingClientRect();
+      return [...document.querySelectorAll('aside > .card')].filter(c => getComputedStyle(c).display !== 'none').filter(c => { const r = c.getBoundingClientRect(); return r.bottom > side.bottom + 1 || r.right > side.right + 1 || c.scrollWidth > c.clientWidth + 1; }).map(c => c.id); }""")
+    ok('no card is cut while a flight, its chase, the climb and the code share the column', not full, full)
     code = bd.evaluate("() => ({ shown: !document.querySelector('#home').hidden, size: document.querySelector('#qr').width, text: document.querySelector('#hometext').textContent })")
     ok('the leaderboard screen offers the line a warm-up code', code['shown'] and code['size'] >= 29 * 8 and 'phone' in code['text'], code)
     ok('the warm-up screen identifies its score target as a model pace', 'model pace' in code['text'], code['text'])
     pg.close()  # the fan's window disappears mid-run
     bd.wait_for_timeout(3600)
-    gone = bd.evaluate("() => ({ live: !!document.querySelector('#list li.live'), card: document.querySelector('#ltitle').textContent })")
+    gone = bd.evaluate("() => ({ live: !!document.querySelector('#list li.live'), card: document.querySelector('#ltitle').textContent, lift: parseFloat(document.querySelector('#altlive').style.width), alt: document.querySelector('#alt').textContent })")
     ok('a closed game window leaves no ghost row behind', not gone['live'] and gone['card'] == 'LATEST FLIGHT', gone)
+    ok('an unsaved flight leaves the climb where it was', gone['lift'] == 0 and gone['alt'] == '515,400', gone)
 
     st = ctx.new_page()
     st.goto(BASE + '/board.html?staff')
@@ -370,6 +401,8 @@ def board_checks(b):
     ok('the staff screen has a remove button on every row', st.evaluate("() => document.querySelectorAll('#list li .x').length") == 10)
     panel = st.evaluate("() => ({ log: !document.querySelector('#turns').hidden, code: document.querySelector('#home').hidden, turns: document.querySelector('#tcount').textContent })")
     ok('the staff screen shows the turn log instead of the warm-up code', panel['log'] and panel['code'] and panel['turns'].isdigit(), panel)
+    tools = st.evaluate("() => ({ report: !!document.querySelector('#export-report'), rate: document.querySelector('#trate').textContent, free: document.querySelector('#tfree').textContent })")
+    ok('the staff screen has the day report and its extra turn numbers', tools['report'] and (tools['rate'] == '-' or tools['rate'].isdigit()) and tools['free'].isdigit(), tools)
     st.on('dialog', lambda d: d.accept())
     st.click('#list li:first-child .x')
     st.wait_for_timeout(300)
