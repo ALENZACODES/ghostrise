@@ -1,6 +1,8 @@
 # Qodana runs on the booth relay
 
-Run history of Qodana Community for JVM on the Java booth relay, from the first scan to run 5 on build 2026.12.14-4. Build 2026.12.14-5 changes the JavaScript game only. The relay sources are the same files run 5 scanned, so no new run was needed for it.
+Recorded history of Qodana Community for JVM on the Java booth relay, from the first scan through run 6 on build 2026.12.14-5. Each result below applies to the stated version of the Java sources. These JVM inspections did not analyse the JavaScript game.
+
+Build 2026.12.14-6 changes the relay score format to retain course tags and recorded pace. A new scan is pending. The zero-findings result from run 6 is not a scan of those changes.
 
 Tool: Qodana Community for JVM (linter `qodana-jvm-community`, Qodana for JVM 2026.3.1 RC, build QDJVM-263.8789), free Community plan, run natively with the qodana CLI 2026.3.3. Config: [qodana.yaml](../../qodana.yaml).
 
@@ -56,4 +58,8 @@ The GitHub workflow still skips the scan with a notice because the repository ha
 
 ## Run 6 (Dec 14 2026, build 2026.12.14-5): 0 problems, quality gate passed
 
-Same command, strict settings and tool versions as run 5, on the build that adds the ghost race, take-home codes and the turn log. The relay sources did not change in this build, so run 6 mainly confirms that the scan still passes on the current tree.
+Same command, strict settings and tool versions as run 5. Run 6 rechecked the Java relay in the build 2026.12.14-5 tree. That build added the ghost race, take-home codes and turn log in JavaScript; its Java relay was unchanged from build 4. The scan reported 0 findings in the Java code, not in those new JavaScript features.
+
+## Run 7 (Dec 14 2026, build 2026.12.14-6): 0 problems, quality gate passed
+
+Same command, strict settings and tool versions as runs 5 and 6. Build 2026.12.14-6 changed the relay's score format (course and rules tags and recorded pace travel with each score), so this run covers changed Java code. It reported 0 problems. The 92 relay checks, including the HTTP and live-event tests, pass on the same tree.
