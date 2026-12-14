@@ -114,7 +114,7 @@ export function ring(ctx, x, y, r, life) {
 }
 
 // Storm: the grumpy cloud you must NOT hit.
-export function storm(ctx, x, y, r, t, life, seed = 0) {
+export function storm(ctx, x, y, r, t, seed = 0) {
   const jit = Math.sin(t * 40 + seed) * r * 0.015;
   x += jit;
   ctx.save();
@@ -133,7 +133,6 @@ export function storm(ctx, x, y, r, t, life, seed = 0) {
   ctx.closePath(); ctx.fill();
   ctx.restore();
   ctx.save();
-  ctx.fillStyle = '#fff';
   eyes(ctx, x, y, r, t, seed, true);
   ctx.strokeStyle = '#141838'; ctx.lineWidth = r * 0.06; ctx.lineCap = 'round';
   ctx.beginPath(); ctx.arc(x, y + r * 0.3, r * 0.12, Math.PI + 0.3, -0.3); ctx.stroke();
@@ -217,7 +216,20 @@ export function nim(ctx, x, y, s, t, mood = 'idle') {
   ctx.restore();
 }
 
+// Nothing on screen is drawn smaller than this, so labels stay readable on a phone.
+export const MIN_TEXT = 12;
+
+// Largest size up to `size` at which `str` fits into `maxW` pixels.
+export function fit(ctx, str, size, maxW, weight = '900') {
+  ctx.save();
+  ctx.font = weight + ' ' + Math.round(size) + 'px ' + FONT;
+  const w = ctx.measureText(str).width;
+  ctx.restore();
+  return w > maxW ? Math.max(MIN_TEXT, size * maxW / w) : size;
+}
+
 export function text(ctx, str, x, y, size, color = C.white, align = 'center', glow = null, weight = '900') {
+  size = Math.max(MIN_TEXT, size);
   ctx.save();
   ctx.font = weight + ' ' + Math.round(size) + 'px ' + FONT;
   ctx.textAlign = align; ctx.textBaseline = 'middle';
