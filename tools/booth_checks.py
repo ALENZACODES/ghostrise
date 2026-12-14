@@ -103,6 +103,7 @@ def run_a(g):
     s = g.st()
     ok('booth title has no sound button for fans to switch off', not any(b['label'].startswith('SND') for b in s['buttons']), s['buttons'])
     g.start()
+    began = g.page.evaluate('performance.now()')
     comet_seen = False
     combo_before_exit = None
     comet_checked = slow_checked = edge_checked = arm_checked = body_checked = False
@@ -179,6 +180,8 @@ def run_a(g):
         g.run(330)
     ok('the rule probes all ran', comet_checked and slow_checked and arm_checked and edge_checked and body_checked,
        dict(comet=comet_checked, slow=slow_checked, arm=arm_checked, edge=edge_checked, body=body_checked))
+    elapsed = g.page.evaluate('performance.now()') - began
+    ok('a comet effect does not extend the 45-second run', 44700 <= elapsed <= 45350, elapsed)
 
     # ----- initials screen -----
     s = g.st()
@@ -201,10 +204,10 @@ def run_a(g):
     ok('a blocked word is saved as ???', s['state'] == 'results' and s['last'] and s['last']['name'] == '???', s['last'])
     g.run(150)
     g.click(*spot)
-    g.press('FLY AGAIN')
+    g.press('NEXT PILOT')
     ok('a double-click on SAVE SCORE does not skip the results', g.st()['state'] == 'results')
     last = g.st()['last']
-    ok('flick time is a plausible human number', last and 200 <= last['rt'] <= 500 and last['bestRt'] >= 120, last)
+    ok('flick time follows the scripted click interval and display filter', last and 200 <= last['rt'] <= 500 and last['bestRt'] >= 120, last)
 
     # ----- booth reset -----
     g.run(20500)
@@ -238,6 +241,44 @@ def run_d(g):
     g.run(30500)
     s = g.st()
     ok('an abandoned initials screen saves as ??? and resets', s['state'] == 'attract' and s['saved'] == saved + 1, (s['state'], saved, s['saved']))
+
+
+def handoff_and_clock_checks(g):
+    g.start()
+    g.pop(4)
+    g.until(lambda s: s['state'] == 'entry', limit_s=20, step=250)
+    g.run(700)
+    for letter in 'SKY':
+        g.page.keyboard.press(letter)
+    g.press('SAVE SCORE')
+    g.run(700)
+    g.press('NEXT PILOT')
+    ok('NEXT PILOT clears initials without waiting for the idle reset', g.st()['state'] == 'play' and not g.st()['initials'].strip())
+    ok('NEXT PILOT clears the prior result before the new countdown', g.st()['last'] is None)
+    g.run(2500)
+    g.pop(2)
+    g.until(lambda s: s['state'] == 'entry', limit_s=20, step=250)
+    g.run(700)
+    g.page.keyboard.press('A')
+    g.press('SAVE SCORE')
+    g.run(700)
+    g.page.keyboard.press('Enter')
+    ok('keyboard handoff also clears initials for the next fan', g.st()['state'] == 'play' and not g.st()['initials'].strip())
+    saved = g.st()['saved']
+    g.page.clock.fast_forward(15000)
+    ok('a suspended frame does not extend an untouched turn', g.st()['state'] == 'attract' and g.st()['saved'] == saved)
+
+    g.start()
+    g.pop(2)
+    g.page.evaluate("""() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; }""")
+    ok('hiding a running game cancels the unfinished turn without a score', g.st()['state'] == 'attract' and g.st()['saved'] == saved)
+
+    g.start()
+    g.pop(2)
+    g.until(lambda s: s['state'] == 'entry', limit_s=20, step=250)
+    g.page.clock.fast_forward(31000)
+    ok('an initials timeout uses elapsed time across a frame stall', g.st()['state'] == 'attract' and g.st()['saved'] == saved + 1)
 
 
 def board_checks(b):
@@ -388,6 +429,7 @@ with sync_playwright() as p:
     run_b(game)
     run_c(game)
     run_d(game)
+    handoff_and_clock_checks(game)
     ok('no script errors during the booth runs', not game.errors, game.errors)
     ctx.close()
     board_checks(browser)
