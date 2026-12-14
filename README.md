@@ -9,6 +9,7 @@
 | Game | https://alenza.dev/skyflick/ |
 | Booth mode | https://alenza.dev/skyflick/?booth |
 | Second screen | https://alenza.dev/skyflick/board.html |
+| Demo video | https://youtu.be/Ix0ms0KJeWA |
 | Event setup | [BOOTH.md](BOOTH.md) |
 
 Built for Category 3 (Event Mini Game) of the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026. This checkout is build **2026.12.14-8**, using the `sky-v2` course rules. Check the build shown on the booth title screen when comparing the hosted game with this checkout.
