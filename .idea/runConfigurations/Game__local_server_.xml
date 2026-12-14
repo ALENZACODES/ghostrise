@@ -1,8 +1,0 @@
-<component name="ProjectRunConfigurationManager">
-  <configuration default="false" name="Game (local server)" type="PythonConfigurationType" factoryName="Python" temporary="false">
-    <option name="SCRIPT_NAME" value="http.server" />
-    <option name="MODULE_MODE" value="true" />
-    <option name="PARAMETERS" value="8000" />
-    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
-  </configuration>
-</component>
