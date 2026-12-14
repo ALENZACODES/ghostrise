@@ -1,0 +1,60 @@
+{
+ "date": "2026-12-14",
+ "build": "2026.12.14-8",
+ "page": "index.html?soak&booth&fill=2000",
+ "browser": "headless Chrome 157.0.8103.78",
+ "viewport": "1920x1080",
+ "note": "",
+ "minutes": 10,
+ "flights": 14,
+ "saved": 11,
+ "walkaways": 2,
+ "abandoned": 0,
+ "doubleClicks": 3,
+ "idleResets": 1,
+ "faults": 0,
+ "faultLog": [],
+ "errors": 0,
+ "frames": 29948,
+ "fps": 49.8,
+ "frameMs": {
+  "p50": 17,
+  "p95": 33,
+  "p99": 50
+ },
+ "longFrames": 1548,
+ "longFramePct": 5.17,
+ "maxTargets": 6,
+ "maxParticles": 179,
+ "heapStartMB": 1.41,
+ "heapNowMB": 10.13,
+ "boardSize": 2000,
+ "turnLog": {
+  "started": 13,
+  "saved": 11,
+  "unnamed": 0,
+  "untouched": 2,
+  "noHits": 0,
+  "hidden": 0,
+  "resized": 0,
+  "played": 11,
+  "medianReady": 48981,
+  "medianResult": 48315,
+  "again": 10,
+  "repeat": 10,
+  "lastHour": 13
+ },
+ "pageErrors": [],
+ "heapAfterGcMB": {
+  "samples": 14,
+  "first": 1.32,
+  "last": 2.66,
+  "min": 1.32,
+  "max": 3.36
+ },
+ "score": {
+  "lowest": 37946,
+  "median": 41306,
+  "highest": 52130
+ }
+}

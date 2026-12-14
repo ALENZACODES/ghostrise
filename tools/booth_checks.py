@@ -401,8 +401,13 @@ def board_checks(b):
     ok('the staff screen has a remove button on every row', st.evaluate("() => document.querySelectorAll('#list li .x').length") == 10)
     panel = st.evaluate("() => ({ log: !document.querySelector('#turns').hidden, code: document.querySelector('#home').hidden, turns: document.querySelector('#tcount').textContent })")
     ok('the staff screen shows the turn log instead of the warm-up code', panel['log'] and panel['code'] and panel['turns'].isdigit(), panel)
-    tools = st.evaluate("() => ({ report: !!document.querySelector('#export-report'), rate: document.querySelector('#trate').textContent, free: document.querySelector('#tfree').textContent })")
-    ok('the staff screen has the day report and its extra turn numbers', tools['report'] and (tools['rate'] == '-' or tools['rate'].isdigit()) and tools['free'].isdigit(), tools)
+    tools = st.evaluate("""() => ({ report: !!document.querySelector('#export-report'), rate: document.querySelector('#trate').textContent,
+      free: document.querySelector('#tfree').textContent, scope: document.querySelector('#tcount').nextElementSibling.textContent,
+      median: document.querySelector('#tmedian').nextElementSibling.textContent, rateLabel: document.querySelector('#trate').nextElementSibling.textContent })""")
+    ok('the staff screen labels the logged-turn scope, played-turn median and pace estimate',
+       tools['report'] and (tools['rate'] == '-' or tools['rate'].isdigit()) and tools['free'].isdigit()
+       and tools['scope'] == 'TURNS LOGGED, ALL SKIES' and tools['median'] == 'MEDIAN PLAYED TURN'
+       and tools['rateLabel'] == 'PACE ESTIMATE / HOUR', tools)
     st.on('dialog', lambda d: d.accept())
     st.click('#list li:first-child .x')
     st.wait_for_timeout(300)
