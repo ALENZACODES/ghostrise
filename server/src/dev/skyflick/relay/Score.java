@@ -5,8 +5,9 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * One finished flight. Values are checked on the way in so a broken or hostile
- * client cannot push nonsense onto the booth screen.
+ * One finished flight. Every field is range-checked on the way in and the initials go through the
+ * name filter, so a broken or hostile client cannot push nonsense onto the booth screen. Range
+ * checks do not prove a score was earned: on an open network, set a station key (see Relay).
  */
 public record Score(String id, String day, String name, long ts, int score, int acc, int rt, int bestRt, int combo,
                     int storms) {
@@ -29,7 +30,7 @@ public record Score(String id, String day, String name, long ts, int score, int 
         if (!NAME.matcher(name).matches()) {
             throw new IllegalArgumentException("bad name");
         }
-        return new Score(id, day, name,
+        return new Score(id, day, Names.clean(name),
                 (long) num(m, "ts", 0, Long.MAX_VALUE),
                 (int) num(m, "score", 0, MAX_SCORE),
                 (int) num(m, "acc", 0, 100),

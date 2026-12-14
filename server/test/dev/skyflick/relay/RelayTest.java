@@ -9,29 +9,48 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.function.BooleanSupplier;
 
 /**
  * Plain-Java test runner (no test framework needed, so it runs on any JDK 21).
- * Covers parsing, validation, ranking, persistence, the HTTP API, live events and a load burst.
+ * Covers parsing, validation, the name filter, ranking, persistence, the HTTP API, which files are
+ * served, live events, the station and staff keys, shutdown and a load burst.
  */
 public final class RelayTest {
+    private static final String DAY = "2027-01-12";
     private static int passed;
     private static int failed;
 
     public static void main(String[] args) throws Exception {
         Path dir = Files.createTempDirectory("skyflick-test");
-        Files.writeString(dir.resolve("index.html"), "<h1>ok</h1>");
+        Files.writeString(dir.resolve("index.html"), "<!doctype html><html><head><title>t</title></head><body><h1>ok</h1></body></html>");
+        Files.createDirectories(dir.resolve("js"));
+        Files.writeString(dir.resolve("js/game.js"), "// game");
+        // things that sit next to the game in the repo and must never be served
+        Files.createDirectories(dir.resolve(".idea"));
+        Files.writeString(dir.resolve(".idea/misc.xml"), "<project/>");
+        Files.writeString(dir.resolve("qodana.yaml"), "version: 1");
+        Files.writeString(dir.resolve("README.md"), "# readme");
+        Files.createDirectories(dir.resolve("server"));
+        Files.writeString(dir.resolve("server/skyflick-scores.jsonl"), "{}");
+        Files.writeString(dir.resolve("js/.hidden"), "secret");
+
         jsonRoundTrip();
         validation();
+        names();
         ranking();
         persistence(dir);
         http(dir);
+        stationKey(dir);
+        screensAndShutdown(dir);
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) {
             System.exit(1);
@@ -48,9 +67,24 @@ public final class RelayTest {
         }
     }
 
+    static boolean waitFor(BooleanSupplier done, long ms) throws InterruptedException {
+        long end = System.nanoTime() + ms * 1_000_000;
+        while (!done.getAsBoolean()) {
+            if (System.nanoTime() > end) {
+                return false;
+            }
+            Thread.sleep(10);
+        }
+        return true;
+    }
+
     static String entry(String id, String name, int score, long ts) {
-        return "{\"id\":\"" + id + "\",\"day\":\"2027-01-12\",\"name\":\"" + name + "\",\"ts\":" + ts
+        return "{\"id\":\"" + id + "\",\"day\":\"" + DAY + "\",\"name\":\"" + name + "\",\"ts\":" + ts
                 + ",\"score\":" + score + ",\"acc\":88,\"rt\":412,\"bestRt\":250,\"combo\":17,\"storms\":1}";
+    }
+
+    static Score score(String id, String name, int score, long ts) {
+        return Score.fromMap(Json.parseObject(entry(id, name, score, ts)));
     }
 
     static void jsonRoundTrip() {
@@ -68,7 +102,7 @@ public final class RelayTest {
     }
 
     static void validation() {
-        check("valid score accepted", Score.fromMap(Json.parseObject(entry("abcd1", "jhk", 1200, 1))).name().equals("JHK"));
+        check("valid score accepted", score("abcd1", "jhk", 1200, 1).name().equals("JHK"));
         String[] bad = {
                 entry("abcd1", "TOOLONG", 1, 1),
                 entry("AB", "ABC", 1, 1),
@@ -88,26 +122,103 @@ public final class RelayTest {
         check("bad names, ids, days and scores rejected (" + rejected + "/" + bad.length + ")", rejected == bad.length);
     }
 
+    static void names() {
+        check("ordinary initials pass the name filter", Names.clean("jhk").equals("JHK") && Names.clean("A1").equals("A1") && Names.clean("x-y z!").equals("XYZ"));
+        check("a blocked word is stored as ???", score("name1", "ASS", 10, 1).name().equals("???") && Names.clean("kkk").equals("???"));
+        check("digits that read as letters are caught too", Names.clean("A55").equals("???") && Names.clean("5EX").equals("???"));
+        check("nothing usable becomes ???", Names.clean("").equals("???") && Names.clean("?!").equals("???") && Names.clean(null).equals("???"));
+    }
+
     static void ranking() throws Exception {
-        ScoreBook b = new ScoreBook(null);
-        b.add(Score.fromMap(Json.parseObject(entry("aaaa1", "AAA", 500, 1))));
-        b.add(Score.fromMap(Json.parseObject(entry("aaaa2", "BBB", 900, 2))));
-        b.add(Score.fromMap(Json.parseObject(entry("aaaa3", "CCC", 900, 3))));
-        check("higher score ranks first, earlier time breaks ties",
-                b.top("2027-01-12", 3).stream().map(Score::name).toList().equals(java.util.List.of("BBB", "CCC", "AAA")));
-        check("duplicate id ignored (safe client retries)", !b.add(Score.fromMap(Json.parseObject(entry("aaaa1", "AAA", 500, 1)))) && b.size() == 3);
+        try (ScoreBook b = new ScoreBook(null)) {
+            b.add(score("aaaa1", "AAA", 500, 1));
+            b.add(score("aaaa2", "BBB", 900, 2));
+            b.add(score("aaaa3", "CCC", 900, 3));
+            check("higher score ranks first, earlier time breaks ties",
+                    b.top(DAY, 3).stream().map(Score::name).toList().equals(List.of("BBB", "CCC", "AAA")));
+            check("duplicate id ignored (safe client retries)", !b.add(score("aaaa1", "AAA", 500, 1)) && b.size() == 3);
+            check("remove takes exactly one score off", b.remove("aaaa2") && !b.remove("aaaa2") && b.size() == 2
+                    && b.top(DAY, 3).stream().map(Score::name).toList().equals(List.of("CCC", "AAA")));
+        }
     }
 
     static void persistence(Path dir) throws Exception {
         Path f = dir.resolve("scores.jsonl");
-        ScoreBook b = new ScoreBook(f);
-        b.add(Score.fromMap(Json.parseObject(entry("pppp1", "PPP", 700, 1))));
-        Files.writeString(f, "this line is damaged\n", java.nio.file.StandardOpenOption.APPEND);
-        b = new ScoreBook(f);
-        b.add(Score.fromMap(Json.parseObject(entry("pppp2", "QQQ", 800, 2))));
-        ScoreBook again = new ScoreBook(f);
-        check("scores survive a restart and damaged lines are skipped", again.size() == 2);
-        check("clearDay removes only that day", again.clearDay("2027-01-12") == 2 && new ScoreBook(f).size() == 0);
+        try (ScoreBook b = new ScoreBook(f)) {
+            b.add(score("pppp1", "PPP", 700, 1));
+            check("a score is in the file as soon as add() returns", Files.readString(f).contains("pppp1"));
+        }
+        Files.writeString(f, "this line is damaged\n", StandardOpenOption.APPEND);
+        try (ScoreBook b = new ScoreBook(f)) {
+            b.add(score("pppp2", "QQQ", 800, 2));
+        }
+        try (ScoreBook again = new ScoreBook(f)) {
+            check("scores survive a restart and damaged lines are skipped", again.size() == 2);
+        }
+        // a power cut in the middle of a write leaves half a line with no line break after it
+        Files.writeString(f, "{\"id\":\"torn1\",\"day\":\"2027-0", StandardOpenOption.APPEND);
+        try (ScoreBook b = new ScoreBook(f)) {
+            b.add(score("pppp3", "RRR", 900, 3));
+        }
+        try (ScoreBook again = new ScoreBook(f)) {
+            check("a half-written last line does not damage the next score", again.size() == 3 && again.top(DAY, 1).get(0).name().equals("RRR"));
+            check("remove survives a restart", again.remove("pppp3") && sizeOnDisk(f) == 2);
+            check("clearDay removes only that day", again.clearDay(DAY) == 2 && sizeOnDisk(f) == 0);
+        }
+    }
+
+    static int sizeOnDisk(Path f) throws Exception {
+        try (ScoreBook b = new ScoreBook(f)) {
+            return b.size();
+        }
+    }
+
+    /** An open event stream, read on its own thread. */
+    static final class Stream {
+        final List<String> lines = new CopyOnWriteArrayList<>();
+
+        Stream(HttpClient c, String base) {
+            Thread.ofVirtual().start(() -> {
+                try {
+                    var r = c.send(HttpRequest.newBuilder(URI.create(base + "/api/events")).build(), HttpResponse.BodyHandlers.ofInputStream());
+                    try (BufferedReader rd = new BufferedReader(new InputStreamReader(r.body(), StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = rd.readLine()) != null) {
+                            lines.add(line);
+                        }
+                    }
+                } catch (Exception closed) {
+                    // the relay stopped or the test is over
+                }
+            });
+        }
+
+        boolean saw(String event, String text, long ms) throws InterruptedException {
+            return waitFor(() -> {
+                for (int i = 0; i + 1 < lines.size(); i++) {
+                    if (lines.get(i).equals("event: " + event) && lines.get(i + 1).contains(text)) {
+                        return true;
+                    }
+                }
+                return false;
+            }, ms);
+        }
+    }
+
+    static HttpResponse<String> send(HttpClient c, HttpRequest.Builder b) throws Exception {
+        return c.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    static HttpRequest.Builder post(String base, String body) {
+        return HttpRequest.newBuilder(URI.create(base + "/api/scores")).POST(HttpRequest.BodyPublishers.ofString(body));
+    }
+
+    static String get(HttpClient c, String url) throws Exception {
+        return send(c, HttpRequest.newBuilder(URI.create(url))).body();
+    }
+
+    static int status(HttpClient c, String url) throws Exception {
+        return send(c, HttpRequest.newBuilder(URI.create(url))).statusCode();
     }
 
     static void http(Path dir) throws Exception {
@@ -118,64 +229,110 @@ public final class RelayTest {
         HttpClient c = HttpClient.newHttpClient();
         try {
             check("health endpoint", get(c, base + "/api/health").contains("skyflick-relay"));
-            check("serves game files", get(c, base + "/").contains("ok"));
-            check("blocks path traversal", c.send(HttpRequest.newBuilder(URI.create(base + "/..%2f..%2fetc%2fpasswd")).build(),
-                    HttpResponse.BodyHandlers.ofString()).statusCode() == 404);
+            HttpResponse<String> home = send(c, HttpRequest.newBuilder(URI.create(base + "/")));
+            check("serves the game and marks the page as relay-served", home.body().contains("ok") && home.body().contains(Relay.MARKER));
+            check("serves game scripts with the right type", send(c, HttpRequest.newBuilder(URI.create(base + "/js/game.js")))
+                    .headers().firstValue("Content-Type").orElse("").startsWith("text/javascript"));
+            check("answers same-origin only (no cross-origin header)", home.headers().firstValue("Access-Control-Allow-Origin").isEmpty()
+                    && send(c, HttpRequest.newBuilder(URI.create(base + "/api/health"))).headers().firstValue("Access-Control-Allow-Origin").isEmpty());
+            check("blocks path traversal", status(c, base + "/..%2f..%2fetc%2fpasswd") == 404);
+            int[] hidden = {status(c, base + "/.idea/misc.xml"), status(c, base + "/qodana.yaml"), status(c, base + "/README.md"),
+                    status(c, base + "/server/skyflick-scores.jsonl"), status(c, base + "/js/.hidden"), status(c, base + "/js/")};
+            check("serves nothing but the game's own files", java.util.Arrays.stream(hidden).allMatch(s -> s == 404));
+            check("a malformed path gets an answer, not a dropped connection", status(c, base + "/%00") == 400);
 
-            CountDownLatch got = new CountDownLatch(1);
-            AtomicReference<String> seen = new AtomicReference<>("");
-            Thread sse = Thread.ofVirtual().start(() -> {
-                try {
-                    var r = c.send(HttpRequest.newBuilder(URI.create(base + "/api/events")).build(), HttpResponse.BodyHandlers.ofInputStream());
-                    try (BufferedReader rd = new BufferedReader(new InputStreamReader(r.body(), StandardCharsets.UTF_8))) {
-                        String line;
-                        while ((line = rd.readLine()) != null) {
-                            if (line.startsWith("data: ")) {
-                                seen.set(line);
-                                got.countDown();
-                                return;
-                            }
-                        }
-                    }
-                } catch (Exception ignored) {
-                    // test thread ends
-                }
-            });
-            Thread.sleep(300);
-            HttpResponse<String> post = c.send(HttpRequest.newBuilder(URI.create(base + "/api/scores"))
-                    .POST(HttpRequest.BodyPublishers.ofString(entry("http1", "SKY", 4321, 10))).build(), HttpResponse.BodyHandlers.ofString());
+            Stream tv = new Stream(c, base);
+            check("health counts open leaderboard screens", waitFor(() -> relay.screens() == 1, 2000) && get(c, base + "/api/health").contains("\"screens\":1"));
+            HttpResponse<String> post = send(c, post(base, entry("http1", "SKY", 4321, 10)));
             check("POST score returns 201 and rank 1", post.statusCode() == 201 && post.body().contains("\"rank\":1"));
-            check("leaderboard screen receives the score live", got.await(3, TimeUnit.SECONDS) && seen.get().contains("SKY"));
-            sse.interrupt();
-            HttpResponse<String> bad = c.send(HttpRequest.newBuilder(URI.create(base + "/api/scores"))
-                    .POST(HttpRequest.BodyPublishers.ofString("{\"id\":\"x\"}")).build(), HttpResponse.BodyHandlers.ofString());
-            check("bad POST rejected with 400", bad.statusCode() == 400);
-            HttpResponse<String> big = c.send(HttpRequest.newBuilder(URI.create(base + "/api/scores"))
-                    .POST(HttpRequest.BodyPublishers.ofString("{\"a\":\"" + "x".repeat(10000) + "\"}")).build(), HttpResponse.BodyHandlers.ofString());
-            check("oversized POST rejected with 413", big.statusCode() == 413);
-            check("GET today's board by day", get(c, base + "/api/scores?day=2027-01-12").contains("4321"));
-            HttpResponse<String> noKey = c.send(HttpRequest.newBuilder(URI.create(base + "/api/scores?day=2027-01-12")).DELETE().build(), HttpResponse.BodyHandlers.ofString());
-            check("reset needs the staff key", noKey.statusCode() == 403);
+            check("leaderboard screen receives the score live", tv.saw("score", "SKY", 3000));
+            check("bad POST rejected with 400", send(c, post(base, "{\"id\":\"x\"}")).statusCode() == 400);
+            check("oversized POST rejected with 413", send(c, post(base, "{\"a\":\"" + "x".repeat(10000) + "\"}")).statusCode() == 413);
+            check("GET today's board by day", get(c, base + "/api/scores?day=" + DAY).contains("4321"));
+            HttpResponse<String> rude = send(c, post(base, entry("http2", "ASS", 999, 11)));
+            check("a blocked name reaches the board as ???", rude.statusCode() == 201 && get(c, base + "/api/scores?day=" + DAY).contains("\"name\":\"???\"")
+                    && !get(c, base + "/api/scores?day=" + DAY).contains("ASS"));
+
+            HttpRequest.Builder one = HttpRequest.newBuilder(URI.create(base + "/api/scores?id=http2")).DELETE();
+            check("removing a score needs the staff key", send(c, one).statusCode() == 403 && book.size() == 2);
+            HttpResponse<String> gone = send(c, one.header("X-Staff-Key", "staff123"));
+            check("staff can remove one score", gone.statusCode() == 200 && gone.body().contains("\"removed\":1") && book.size() == 1
+                    && get(c, base + "/api/scores?day=" + DAY).contains("SKY"));
+            check("leaderboard screens are told about the removal", tv.saw("remove", "http2", 3000));
+            check("reset needs the staff key", send(c, HttpRequest.newBuilder(URI.create(base + "/api/scores?day=" + DAY)).DELETE()).statusCode() == 403);
+
+            // a stalled screen: its queue is full, so the next event is counted as dropped, not lost silently
+            BlockingQueue<String> stalled = new LinkedBlockingQueue<>(1);
+            relay.addScreen(stalled);
+            relay.broadcast("score", "{}");
+            relay.broadcast("score", "{}");
+            check("events a stalled screen missed are counted in /api/health", relay.dropped() == 1 && get(c, base + "/api/health").contains("\"dropped\":1"));
 
             // load burst: 8 stations posting 500 scores in parallel
             long t0 = System.nanoTime();
             try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
                 for (int i = 0; i < 500; i++) {
                     final int n = i;
-                    pool.submit(() -> c.send(HttpRequest.newBuilder(URI.create(base + "/api/scores"))
-                            .POST(HttpRequest.BodyPublishers.ofString(entry("load" + n, "LD" + (n % 10), n * 7, 100 + n))).build(), HttpResponse.BodyHandlers.discarding()));
+                    pool.submit(() -> c.send(post(base, entry("load" + n, "LD" + (n % 10), n * 7, 100 + n)).build(), HttpResponse.BodyHandlers.discarding()));
                 }
             }
             long ms = (System.nanoTime() - t0) / 1_000_000;
-            check("500 parallel score posts all stored (" + ms + " ms)", book.day("2027-01-12").size() == 501);
-            HttpResponse<String> del = c.send(HttpRequest.newBuilder(URI.create(base + "/api/scores?day=2027-01-12")).header("X-Staff-Key", "staff123").DELETE().build(), HttpResponse.BodyHandlers.ofString());
-            check("staff reset clears the day", del.statusCode() == 200 && book.day("2027-01-12").isEmpty());
+            check("500 parallel score posts all stored (" + ms + " ms)", book.day(DAY).size() == 501);
+            HttpResponse<String> del = send(c, HttpRequest.newBuilder(URI.create(base + "/api/scores?day=" + DAY)).header("X-Staff-Key", "staff123").DELETE());
+            check("staff reset clears the day", del.statusCode() == 200 && book.day(DAY).isEmpty());
+            HttpRequest.Builder board = HttpRequest.newBuilder(URI.create(base + "/api/scores?day=" + DAY));
+            check("after a reset the relay tells stations the day was cleared, and only that day",
+                    send(c, board).headers().firstValue("X-Cleared-At").isPresent()
+                            && send(c, HttpRequest.newBuilder(URI.create(base + "/api/scores?day=2027-01-13"))).headers().firstValue("X-Cleared-At").isEmpty());
+            check("leaderboard screens are told about the reset", tv.saw("reset", DAY, 3000));
         } finally {
             relay.stop();
+            c.shutdownNow();
+            c.close();
+            book.close();
         }
     }
 
-    static String get(HttpClient c, String url) throws Exception {
-        return c.send(HttpRequest.newBuilder(URI.create(url)).build(), HttpResponse.BodyHandlers.ofString()).body();
+    static void stationKey(Path dir) throws Exception {
+        ScoreBook book = new ScoreBook(null);
+        Relay relay = new Relay(book, dir, "staff123", "stn-7");
+        relay.start(0);
+        String base = "http://127.0.0.1:" + relay.port();
+        HttpClient c = HttpClient.newHttpClient();
+        try {
+            check("with a station key set, a score without it is refused", send(c, post(base, entry("key01", "AAA", 100, 1))).statusCode() == 401
+                    && send(c, post(base, entry("key01", "AAA", 100, 1)).header("X-Station-Key", "wrong")).statusCode() == 401 && book.size() == 0);
+            check("a station with the key posts as usual", send(c, post(base, entry("key01", "AAA", 100, 1)).header("X-Station-Key", "stn-7")).statusCode() == 201);
+            check("the board can still be read without the key", get(c, base + "/api/scores?day=" + DAY).contains("key01") && get(c, base + "/api/health").contains("\"key\":true"));
+            check("the start-up text gives staff the station link with the key", relay.banner(Path.of("scores.jsonl"), List.of("192.168.1.23"))
+                    .contains("http://192.168.1.23:" + relay.port() + "/?booth&key=stn-7"));
+        } finally {
+            relay.stop();
+            c.shutdownNow();
+            c.close();
+            book.close();
+        }
+    }
+
+    static void screensAndShutdown(Path dir) throws Exception {
+        ScoreBook book = new ScoreBook(null);
+        Relay relay = new Relay(book, dir, "");
+        relay.start(0);
+        String base = "http://127.0.0.1:" + relay.port();
+        HttpClient c = HttpClient.newHttpClient();
+        try {
+            new Stream(c, base);
+            new Stream(c, base);
+            boolean open = waitFor(() -> relay.screens() == 2, 2000);
+            long t0 = System.nanoTime();
+            relay.stop();
+            boolean ended = waitFor(() -> relay.screens() == 0, 1000);
+            long ms = (System.nanoTime() - t0) / 1_000_000;
+            check("stop() ends open event streams at once (" + ms + " ms)", open && ended);
+        } finally {
+            c.shutdownNow();
+            c.close();
+            book.close();
+        }
     }
 }
