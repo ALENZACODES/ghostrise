@@ -20,6 +20,10 @@ test('every script and page the game needs is in the offline cache list', () => 
   for (const f of ['index.html', 'board.html', 'css/style.css', 'icon.svg', 'manifest.webmanifest']) assert.ok(files.includes(f), f + ' is not cached');
 });
 
+test('the README, the booth guide and the trial sheet describe the build in this checkout', () => {
+  for (const doc of ['README.md', 'BOOTH.md', 'docs/PLAYER_TRIAL.md']) assert.ok(read(doc).includes('build **' + BUILD + '**') || read(doc).includes('build ' + BUILD), doc + ' does not name build ' + BUILD);
+});
+
 test('the offline cache is named after the build and never caches relay calls', () => {
   const sw = read('sw.js');
   assert.ok(sw.includes("import { BUILD } from './js/build.js'"));

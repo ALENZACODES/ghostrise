@@ -412,3 +412,109 @@ test('challenge by score: the older link and the board\'s warm-up code fly the s
   assert.equal(R.friendGhost('99999999').score, 1000000);
 });
 
+
+// ----- the climb -----
+const flight = (id, name, score, ts, more = {}) => ({ id, name, score, ts, rt: 0, ...more });
+
+test('climb: layers sit at 50,000 and at every doubling, named first and numbered after', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(R.climbFloor), [0, 50000, 100000, 200000, 400000, 800000, 1600000, 3200000]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 9].map(R.climbName), ['RUNWAY', 'CLOUD DECK', 'THUNDERHEADS', 'STRATOSPHERE', 'AURORA', 'LOW ORBIT', 'MOON', 'DEEP SKY 1', 'DEEP SKY 3']);
+  assert.equal(new Set(R.CLIMB_LAYERS).size, R.CLIMB_LAYERS.length);
+  for (const name of R.CLIMB_LAYERS) assert.equal(R.TITLES.some(([, title]) => title.toUpperCase() === name), false, name + ' would read as a score title');
+});
+
+test('climb: an altitude knows its layer, the next one and the share of the way there', () => {
+  assert.deepEqual(R.climbAt(0), { total: 0, layer: 0, name: 'RUNWAY', floor: 0, next: 50000, nextName: 'CLOUD DECK', toNext: 50000, part: 0 });
+  assert.deepEqual(R.climbAt(49999), { total: 49999, layer: 0, name: 'RUNWAY', floor: 0, next: 50000, nextName: 'CLOUD DECK', toNext: 1, part: 49999 / 50000 });
+  assert.deepEqual(R.climbAt(50000), { total: 50000, layer: 1, name: 'CLOUD DECK', floor: 50000, next: 100000, nextName: 'THUNDERHEADS', toNext: 50000, part: 0 });
+  const high = R.climbAt(300000);
+  assert.equal(high.name, 'STRATOSPHERE');
+  assert.equal(high.nextName, 'AURORA');
+  assert.equal(high.part, 0.5);
+  assert.equal(R.climbAt(-5).total, 0);
+  assert.equal(R.climbAt(NaN).total, 0);
+  const far = R.climbAt(2000 * 1000000); // a full browser store of maximum scores still has a next layer
+  assert.ok(far.layer > R.CLIMB_LAYERS.length && far.next > far.total && far.part >= 0 && far.part < 1);
+  assert.match(far.nextName, /^DEEP SKY \d+$/);
+});
+
+test('climb: flights add up oldest first, and the flight that crosses a layer is named for it', () => {
+  const day = [
+    flight('c', 'KAI', 30000, 3000),
+    flight('a', 'MIA', 20000, 1000),
+    flight('b', '???', 29999, 2000),
+    flight('d', 'JET', 21000, 4000)
+  ];
+  const climb = R.climbOf(day);
+  assert.equal(climb.total, 100999);
+  assert.equal(climb.flights, 4);
+  assert.equal(climb.name, 'THUNDERHEADS');
+  assert.deepEqual(climb.breakers, [
+    { layer: 1, name: 'CLOUD DECK', pilot: 'KAI', ts: 3000, id: 'c' },
+    { layer: 2, name: 'THUNDERHEADS', pilot: 'JET', ts: 4000, id: 'd' }
+  ]);
+  assert.deepEqual(R.climbOf([...day].reverse()), climb, 'the order the store hands them over does not matter');
+  assert.deepEqual(R.climbOf([]), { ...R.climbAt(0), flights: 0, breakers: [] });
+});
+
+test('climb: one big flight can carry the booth through two layers, and a removed score takes its lift with it', () => {
+  const day = [flight('a', 'MIA', 40000, 1000), flight('b', 'ACE', 70000, 2000), flight('c', 'KAI', 5000, 3000)];
+  const climb = R.climbOf(day);
+  assert.deepEqual(climb.breakers.map(b => [b.name, b.pilot]), [['CLOUD DECK', 'ACE'], ['THUNDERHEADS', 'ACE']]);
+  const after = R.climbOf(day.filter(e => e.id !== 'b'));
+  assert.equal(after.total, 45000);
+  assert.equal(after.layer, 0);
+  assert.deepEqual(after.breakers, []);
+});
+
+test('climb: flights saved in the same millisecond keep one order', () => {
+  const a = flight('aa', 'ONE', 25000, 500), b = flight('ab', 'TWO', 25000, 500);
+  assert.equal(R.climbOf([a, b]).breakers[0].pilot, 'TWO');
+  assert.equal(R.climbOf([b, a]).breakers[0].pilot, 'TWO');
+});
+
+test('climb: the lift of one flight and the highest layer it reaches', () => {
+  const plain = R.climbGain(10000, 6420);
+  assert.equal(plain.gain, 6420);
+  assert.equal(plain.broke, '');
+  assert.equal(plain.to.toNext, 33580);
+  assert.equal(plain.to.nextName, 'CLOUD DECK');
+  assert.equal(R.climbGain(49000, 1000).broke, 'CLOUD DECK');
+  assert.equal(R.climbGain(49000, 60000).broke, 'THUNDERHEADS', 'the highest layer reached is the one named');
+  assert.equal(R.climbGain(50000, 100).broke, '', 'already in the layer: nothing new');
+  assert.equal(R.climbGain(100, -50).gain, 0);
+});
+
+// ----- coming back -----
+test('coming back: a flight is compared with the last one saved under the same initials', () => {
+  const board = [
+    flight('a', 'JET', 5000, 1000, { rt: 480 }),
+    flight('b', 'KAT', 9000, 2000, { rt: 400 }),
+    flight('c', 'JET', 4000, 3000, { rt: 470 }),
+    flight('d', 'JET', 6240, 4000, { rt: 432 })
+  ];
+  assert.deepEqual(R.sinceLast(board, board[3]), { name: 'JET', flight: 3, score: 2240, flick: -38, best: true });
+  assert.deepEqual(R.sinceLast(board, board[2]), { name: 'JET', flight: 2, score: -1000, flick: -10, best: false });
+  assert.equal(R.sinceLast(board, board[0]), null, 'a first flight has nothing to compare');
+  assert.equal(R.sinceLast(board, board[1]), null, 'other initials are not this pilot');
+  assert.equal(R.sinceLast(board, null), null);
+});
+
+test('coming back: ??? is nobody, and a flight with no timed flick gives no flick reading', () => {
+  const board = [flight('a', R.ANON, 5000, 1000, { rt: 480 }), flight('b', R.ANON, 7000, 2000, { rt: 400 })];
+  assert.equal(R.sinceLast(board, board[1]), null);
+  const untimed = [flight('a', 'JET', 5000, 1000, { rt: 0 }), flight('b', 'JET', 5000, 2000, { rt: 410 })];
+  assert.deepEqual(R.sinceLast(untimed, untimed[1]), { name: 'JET', flight: 2, score: 0, flick: null, best: false });
+});
+
+test('coming back: the day reading counts initials with more than one flight, first flight to latest', () => {
+  const board = [
+    flight('a', 'JET', 5000, 1000, { rt: 480 }), flight('b', 'JET', 4000, 2000, { rt: 470 }), flight('c', 'JET', 6240, 3000, { rt: 440 }),
+    flight('d', 'KAT', 9000, 1500, { rt: 0 }), flight('e', 'KAT', 8000, 2500, { rt: 400 }),
+    flight('f', 'ACE', 3000, 1800, { rt: 500 }), flight('g', 'ACE', 3500, 2800, { rt: 520 }),
+    flight('h', 'SOL', 12000, 2900, { rt: 390 }),
+    flight('i', R.ANON, 100, 100, { rt: 600 }), flight('j', R.ANON, 9900, 200, { rt: 300 })
+  ];
+  assert.deepEqual(R.returning(board), { initials: 3, flights: 7, improved: 2, medianScore: 500, timed: 2, medianFlick: -10 });
+  assert.deepEqual(R.returning([]), { initials: 0, flights: 0, improved: 0, medianScore: 0, timed: 0, medianFlick: 0 });
+});

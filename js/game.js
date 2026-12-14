@@ -74,6 +74,7 @@ let banner = null;
 let initials = [' ', ' ', ' '], slot = 0;
 let lastEntry = null, toast = null;
 let lastRace = null, lastReport = null, lastLink = ''; // what the results screen says about the finished run
+let lastClimb = null, lastSince = null;                // its lift for the booth's climb; its change since the last flight under the same initials
 let turn = null, prevName = '';                         // the turn being timed; initials of the save before it
 let mouse = { x: -99, y: -99 };
 let offlineState = window.isSecureContext ? 'offline cache loading' : 'relay needed to reload';
@@ -85,6 +86,14 @@ const locked = () => (state === 'entry' || state === 'results') && stateT < LOCK
 const skyNow = () => SKY || today();
 const boardContext = (sky = skyNow()) => ({ sky, rules: R.RULESET });
 Relay.context = () => boardContext(g ? g.sky : skyNow());
+// The booth's shared altitude: every saved flight today on this sky and rules. The store hands
+// back the same list until a score changes, so the sum is worked out once per change.
+let climbList = null, climbValue = null;
+function climbNow() {
+  const list = Store.top(today(), Infinity, boardContext());
+  if (list !== climbList) { climbList = list; climbValue = R.climbOf(list); }
+  return climbValue;
+}
 
 function newRun() {
   const sky = skyNow();
@@ -306,7 +315,7 @@ function closeTurn(again) {
 function startCountdown() {
   closeTurn(true); // a turn still on its results screen ends here: the next one started straight from it
   if (BOOTH) { initials = [' ', ' ', ' ']; slot = 0; lastEntry = null; }
-  lastRace = null; lastReport = null; lastLink = '';
+  lastRace = null; lastReport = null; lastLink = ''; lastClimb = null; lastSince = null;
   slow = 0; shake = 0; flash = 0; banner = null;
   newRun(); g.startedAt = CAPTURE ? frameNow : performance.now();
   g.t = -2.4; setState('play'); Sfx.whoosh();
@@ -320,7 +329,7 @@ function toAttract() {
   setState('attract'); Sfx.stopMusic(); g = null;
   slow = 0; shake = 0; flash = 0; banner = null;
   initials = [' ', ' ', ' ']; slot = 0; lastEntry = null;
-  lastRace = null; lastReport = null; lastLink = '';
+  lastRace = null; lastReport = null; lastLink = ''; lastClimb = null; lastSince = null;
   live({ off: true, day, ...context });
 }
 
@@ -377,8 +386,14 @@ function submitEntry(name) {
   }
   prevName = lastEntry.name; // compared with the next save only; never shown, never stored
   lastLink = challengeLink(HOME);
+  // What this flight did beyond its own place: how it compares with the last flight saved under
+  // the same initials, and on a booth station the lift it gave the day's shared climb.
+  const flights = Store.top(g.day, Infinity, boardContext(g.sky));
+  lastSince = R.sinceLast(flights, lastEntry);
+  if (BOOTH) lastClimb = R.climbGain(R.climbOf(flights.filter(e => e.id !== lastEntry.id)).total, lastEntry.score);
   setState('results');
   if (Store.rankOf(lastEntry) === 1 && Store.countDay(g.day, boardContext(g.sky)) > 1) { Sfx.comet(); burst(W / 2, H * 0.3, C.gold, 60, 2); }
+  if (lastClimb && lastClimb.broke) { Sfx.layer(); ev('layer'); burst(W / 2, H * 0.3, C.mint, 50, 1.8); }
 }
 
 // ----- update -----
@@ -507,6 +522,16 @@ function wrap(str, size, maxW, weight = '700') {
   ctx.restore();
   if (line) out.push(line);
   return out;
+}
+
+// A line of the results screen, centred on `y`. Normally it shrinks to fit. With `mayWrap`, for a
+// phone held upright, a line too long for the smallest readable size goes onto two lines instead
+// of running off the screen.
+function fitLine(str, x, y, size, maxW, color, glow = null, weight = '900', mayWrap = false) {
+  const rows = mayWrap ? wrap(str, size, maxW, weight) : [str];
+  if (rows.length < 2) { A.text(ctx, str, x, y, A.fit(ctx, str, size, maxW, weight), color, 'center', glow, weight); return; }
+  const lh = Math.max(A.MIN_TEXT, size) * 1.25;
+  [rows[0], rows.slice(1).join(' ')].forEach((row, i) => A.text(ctx, row, x, y + (i - 0.5) * lh, A.fit(ctx, row, size, maxW, weight), color, 'center', glow, weight));
 }
 
 // A take-home code. Every module covers whole device pixels, so a phone camera sees clean edges.
@@ -649,6 +674,22 @@ function raceInvite() {
   return flights === 1 ? '1 flight on the board. Its ghost is in your race.' : num(flights) + ' flights on the board. Their ghosts are in your race.';
 }
 
+// The booth's shared climb on the title screen: one line and a thin bar toward the next layer.
+function drawClimb(y, s) {
+  const c = climbNow();
+  const txt = c.total ? 'THE CLIMB: ' + num(c.total) + '. ' + num(c.toNext) + ' TO THE NEXT LAYER: ' + c.nextName + '.'
+    : 'THE CLIMB STARTS WITH YOU. EVERY POINT LIFTS THE WHOLE BOOTH.';
+  A.text(ctx, txt, W / 2, y, A.fit(ctx, txt, 15 * s, W - 24, '700'), C.gold, 'center', null, '700');
+  const bw = Math.min(460 * s, W - 48), bh = Math.max(5, 7 * s), bx = W / 2 - bw / 2, by = y + 13 * s;
+  ctx.save();
+  A.roundRect(ctx, bx, by, bw, bh, bh / 2); ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fill();
+  if (c.part > 0) {
+    A.roundRect(ctx, bx, by, Math.max(bh, bw * c.part), bh, bh / 2);
+    ctx.fillStyle = C.mint; ctx.shadowColor = C.mint; ctx.shadowBlur = 10; ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawAttract() {
   const s = Math.max(0.6, S);
   const crewY = NARROW ? H * 0.34 : H * 0.3;
@@ -668,6 +709,7 @@ function drawAttract() {
   const tips = NARROW ? ['Pop the happy clouds fast.', 'Grab gold comets. Never touch a storm.'] : ['Pop the happy clouds fast. Grab gold comets. Never touch a storm.'];
   const tipSize = Math.max(14, 17 * s);
   tips.forEach((t, i) => A.text(ctx, t, W / 2, H * 0.43 + 46 * s + i * tipSize * 1.4, A.fit(ctx, t, tipSize, W - 24, '700'), C.white, 'center', null, '700'));
+  if (BOOTH && !NARROW) drawClimb(H * 0.43 + 46 * s + tipSize * 1.4 + 5 * s, s);
   const bw = Math.min(380, W - 40);
   drawBoard(W / 2 - bw / 2, H * 0.78, bw, Math.max(1, Math.min(3, Math.floor((H * 0.2 - 30) / 32))), "THIS SKY'S TOP PILOTS");
   cornerButtons();
@@ -753,6 +795,24 @@ function verdict() {
   return { txt: 'NEXT TARGET: ' + v.chase.name + ', ' + num(v.chase.gap) + ' AHEAD OF YOU.', color: C.white };
 }
 
+// A booth flight's lift for the day's shared climb, and the layer it reached, if any.
+function climbLine() {
+  const c = lastClimb;
+  if (!c) return null;
+  return c.broke ? { txt: '+' + num(c.gain) + ' LIFTS THE BOOTH TO A NEW LAYER: ' + c.broke + '.', color: C.mint, glow: C.mint }
+    : { txt: '+' + num(c.gain) + ' FOR THE CLIMB. ' + num(c.to.toNext) + ' TO ' + c.to.nextName + '.', color: C.mint, glow: null };
+}
+
+// A returning pilot's line: this flight against the last one saved under the same initials.
+// Initials are not identity, so it says "as JET" and never "you".
+function sinceLine() {
+  const v = lastSince;
+  if (!v) return '';
+  const score = v.score > 0 ? '+' + num(v.score) + ' ON THE LAST ONE' : v.score < 0 ? num(-v.score) + ' UNDER THE LAST ONE' : 'LEVEL WITH THE LAST ONE';
+  const flick = v.flick === null ? '' : v.flick < 0 ? '. FLICK ' + (-v.flick) + ' MS QUICKER' : v.flick > 0 ? '. FLICK ' + v.flick + ' MS SLOWER' : '. SAME FLICK TIME';
+  return 'FLIGHT ' + num(v.flight) + ' AS ' + v.name + ': ' + score + flick + '.';
+}
+
 // One phase of the flight report: its name, five pips and the number behind them.
 function drawSkill(x, y, w, h, label, color, skill) {
   ctx.save();
@@ -769,7 +829,10 @@ function drawSkill(x, y, w, h, label, color, skill) {
     ctx.fill();
     ctx.restore();
   }
-  A.text(ctx, skill.line, x + w / 2, y + h * 0.8, A.fit(ctx, skill.line, h * 0.17, w - 14, '700'), C.white, 'center', null, '700');
+  // On a narrow card the reading takes two lines instead of spilling into the next card.
+  const size = A.fit(ctx, skill.line, h * 0.17, w - 14, '700'), rows = wrap(skill.line, size, w - 10, '700');
+  if (rows.length < 2) A.text(ctx, skill.line, x + w / 2, y + h * 0.8, size, C.white, 'center', null, '700');
+  else [rows[0], rows.slice(1).join(' ')].forEach((row, i) => A.text(ctx, row, x + w / 2, y + h * 0.68 + i * Math.max(A.MIN_TEXT * 1.1, h * 0.17), A.fit(ctx, row, size, w - 8, '700'), C.white, 'center', null, '700'));
 }
 
 function drawResults() {
@@ -781,8 +844,10 @@ function drawResults() {
   const cx = side ? W * 0.42 : W / 2;
   const code = BOOTH && !NO_QR && !!lastLink;
   const four = !stacked || W >= 620;           // four numbers in one row, or two rows of two
+  const lift = climbLine(), since = sinceLine(); // a booth station only; a returning pilot only
+  const extra = four ? 24 : 40;                  // room for one of those lines, or for two on a narrow screen
   // Row heights in layout units; the unit shrinks until the column fits the screen.
-  const units = 44 + 84 + 28 + 26 + 8 + 92 + 10 + (four ? 54 : 104) + 44 + 6 + 58 + (BOOTH ? 30 : 54) + (stacked ? 64 : 0) + (stacked && code ? 152 : 0);
+  const units = 44 + 84 + 28 + 26 + (lift ? extra : 0) + 8 + 92 + 10 + (four ? 54 : 104) + (since ? extra : 0) + 44 + 6 + 58 + (BOOTH ? 30 : 54) + (stacked ? 64 : 0) + (stacked && code ? 152 : 0);
   const u = Math.min(s * 1.25, (H - 44) / units);
   const colW = Math.min(600 * u, W - 24, side ? 2 * (W * 0.66 - 16 - cx) : Infinity);
   const x0 = cx - colW / 2;
@@ -808,6 +873,7 @@ function drawResults() {
   row(28, yy => A.text(ctx, R.titleFor(r.score).toUpperCase(), cx, yy, 22 * u, C.mint));
   const v = verdict();
   row(26, yy => { if (v) A.text(ctx, v.txt, cx, yy, A.fit(ctx, v.txt, 17 * u, colW), v.color); });
+  if (lift) row(extra, yy => fitLine(lift.txt, cx, yy, 15 * u, colW, lift.color, lift.glow, '900', !four));
   y += 8 * u;
 
   // flight report: one card for each phase, then the numbers that belong to the whole run
@@ -817,7 +883,7 @@ function drawResults() {
   const stats = [['ACCURACY', r.acc + '%'], ['BEST COMBO', String(r.combo)], ['TARGETS HIT', String(r.hits)], ['FASTEST FLICK', r.bestRt ? r.bestRt + ' ms' : '-']];
   const per = four ? 4 : 2, cell = colW / per;
   // one dark plate under the numbers and the tip, so they stay readable over the sunset
-  ctx.save(); A.roundRect(ctx, x0, y - 6 * u, colW, ((four ? 54 : 104) + (rep ? 50 : 0)) * u, 14 * u);
+  ctx.save(); A.roundRect(ctx, x0, y - 6 * u, colW, ((four ? 54 : 104) + (since ? extra : 0) + (rep ? 50 : 0)) * u, 14 * u);
   ctx.fillStyle = 'rgba(10,10,40,0.62)'; ctx.fill(); ctx.restore();
   stats.forEach(([k, val], i) => {
     const x = x0 + cell * (i % per + 0.5), yy = y + Math.floor(i / per) * 50 * u;
@@ -825,6 +891,7 @@ function drawResults() {
     A.text(ctx, k, x, yy + 40 * u, A.fit(ctx, k, 12 * u, cell - 8), C.sky);
   });
   y += (four ? 54 : 104) * u;
+  if (since) { fitLine(since, cx, y + (extra / 2 + 1) * u, 15 * u, colW - 20 * u, C.sky, null, '700', !four); y += extra * u; }
   if (rep) { // one tip for the next run, on one or two lines
     let size = 15 * u, lines = wrap(rep.tip, size, colW);
     if (lines.length > 2) { size *= 0.86; lines = wrap(rep.tip, size, colW); }
@@ -998,6 +1065,7 @@ function soakStep(rawMs) {
       else if (soak.prev === 'results') soak.idleResets++;
       if (initials.join('').trim()) fault('initials carried over to the next fan');
       if (lastEntry) fault('last score carried over to the title');
+      if (lastClimb || lastSince) fault('the last flight\'s lift or comparison carried over to the title');
       if (turn) fault('a turn was still being timed on the title screen');
     }
     if (soak.prev === 'entry' && state === 'results') {
@@ -1083,6 +1151,7 @@ window.__skyflick = {
   get initials() { return initials.join(''); }, get lastEntry() { return lastEntry; },
   get buttons() { return buttons.map(b => ({ label: b.label, x: b.x, y: b.y, w: b.w, h: b.h })); },
   get race() { return lastRace; }, get report() { return lastReport; }, get link() { return lastLink; }, get sky() { return skyNow(); },
+  get climb() { return lastClimb; }, get since() { return lastSince; },
   start: startCountdown, Store, Relay, Turns, BUILD
 };
 

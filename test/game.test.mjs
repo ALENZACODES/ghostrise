@@ -15,7 +15,7 @@ const TODAY = '2026-12-14';
 const NOON = new Date(2026, 11, 14, 12).getTime(); // the stepped clock starts at midday on that day
 let games = 0;
 
-function game({ search = '?booth', seed = 19, board = [] } = {}) {
+function game({ search = '?booth', seed = 19, board = [], quiet = false } = {}) {
   let now = 0, frame = null, day = TODAY;
   const windowEvents = new Map(), documentEvents = new Map(), canvasEvents = new Map();
   const scores = board.map((entry, i) => ({ acc: 90, rt: 400, bestRt: 300, combo: 10, storms: 0, sky: TODAY, rules: rules.RULESET, ...entry, id: 'seed' + i, day: entry.day ?? TODAY, ts: -1000 + i }));
@@ -57,14 +57,15 @@ function game({ search = '?booth', seed = 19, board = [] } = {}) {
     }
   };
   const turns = Object.create(Turns); // the real log, in a namespace of its own for this game
-  turns.ns = '.game' + (++games);
+  const logName = '.game' + (++games);
+  turns.ns = logName;
   const sfx = new Proxy({ muted: true }, {
     get: (target, key) => key in target ? target[key] : () => { sounds.push(key); }
   });
   const art = new Proxy({
     C: new Proxy({}, { get: () => '#ffffff' }),
     fit: (_ctx, _text, size) => size,
-    text: (_ctx, text) => drawn.push(String(text)),
+    text: (_ctx, text) => { if (!quiet) drawn.push(String(text)); },
     MIN_TEXT: 12, FONT: 'sans-serif'
   }, { get: (target, key) => key in target ? target[key] : () => {} });
   const math = Object.create(Math);
@@ -86,6 +87,7 @@ function game({ search = '?booth', seed = 19, board = [] } = {}) {
   };
   sandbox.window = sandbox;
   vm.runInNewContext(source, sandbox, { filename: 'js/game.js' });
+  turns.ns = logName; // soak mode names its own log; each game here still keeps a separate one
   const k = sandbox.__skyflick;
   function tick(ms) {
     now += ms;
@@ -139,6 +141,7 @@ function game({ search = '?booth', seed = 19, board = [] } = {}) {
   return {
     k, scores, sounds, messages, drawn, turns, tick, pointer, press, hit, start, finishByIdle, flyOut, key, save,
     now: () => now,
+    soak: () => sandbox.__soak,
     jumpWithoutFrame: ms => { now += ms; },
     setDay: next => { day = next; },
     resize(width, height) {
@@ -601,3 +604,156 @@ test('the same initials on two saves in a row are marked as a likely replay, wit
   assert.deepEqual(g.turns.all().map(t => [t.out, t.repeat, t.again]), [['saved', false, true], ['saved', true, true], ['saved', false, false]]);
 });
 
+// ----- the climb -----
+test('a booth title shows the climb for this sky and rules; outside booth mode it stays off the screen', () => {
+  const empty = game();
+  empty.tick(16);
+  assert.ok(empty.drawn.includes('THE CLIMB STARTS WITH YOU. EVERY POINT LIFTS THE WHOLE BOOTH.'));
+  const busy = game({ board: [
+    { name: 'AAA', score: 30000 }, { name: 'BBB', score: 31000 },
+    { name: 'OLD', score: 900000, rules: 'sky-v1' }, { name: 'OTH', score: 900000, sky: 'OTHER' },
+    { name: 'ARC', score: 900000, sky: undefined, rules: undefined }, { name: 'YDA', score: 900000, day: '2026-12-13' }
+  ] });
+  busy.tick(16);
+  assert.ok(busy.drawn.includes('THE CLIMB: 61,000. 39,000 TO THE NEXT LAYER: THUNDERHEADS.'), 'other skies, rules, days and untagged scores lift nothing here');
+  const home = game({ search: '', board: [{ name: 'AAA', score: 30000 }] });
+  home.tick(16);
+  assert.equal(home.drawn.some(text => text.includes('THE CLIMB')), false);
+});
+
+test('a booth flight reports its lift for the climb, and the next start clears it', () => {
+  const g = game({ board: [{ name: 'AAA', score: 10000 }] });
+  g.finishByIdle();
+  g.save('SKY');
+  const score = g.scores.at(-1).score;
+  assert.ok(score > 0);
+  assert.equal(g.k.climb.gain, score);
+  assert.equal(g.k.climb.broke, '');
+  assert.equal(g.k.climb.to.total, 10000 + score);
+  assert.equal(g.sounds.includes('layer'), false);
+  g.drawn.length = 0;
+  g.tick(100);
+  const line = '+' + score.toLocaleString('en-US') + ' FOR THE CLIMB. ' + (40000 - score).toLocaleString('en-US') + ' TO CLOUD DECK.';
+  assert.ok(g.drawn.includes(line), line);
+  g.tick(700);
+  g.press('NEXT PILOT');
+  assert.equal(g.k.climb, null);
+  assert.equal(g.k.since, null);
+});
+
+test('the flight that carries the booth into a layer is told so, with a sound of its own', () => {
+  const g = game({ board: [{ name: 'AAA', score: 49990 }] });
+  g.finishByIdle();
+  g.save('SKY');
+  assert.ok(g.scores.at(-1).score >= 60, 'one popped cloud is worth at least 60 points');
+  assert.equal(g.k.climb.broke, 'CLOUD DECK');
+  assert.ok(g.sounds.includes('layer'));
+  g.drawn.length = 0;
+  g.tick(100);
+  assert.ok(g.drawn.some(text => /^\+\d+ LIFTS THE BOOTH TO A NEW LAYER: CLOUD DECK\.$/.test(text)));
+  g.tick(21000); // the fan walks off: the next title screen shows the new altitude and nothing of them
+  assert.equal(g.k.state, 'attract');
+  assert.equal(g.k.climb, null);
+  g.drawn.length = 0;
+  g.tick(16);
+  assert.ok(g.drawn.some(text => /^THE CLIMB: 50,\d{3}\. .* TO THE NEXT LAYER: THUNDERHEADS\.$/.test(text)));
+});
+
+test('a walk-away saved as ??? still lifts the climb, and its lift does not wait on the title screen', () => {
+  const g = game({ board: [{ name: 'AAA', score: 10000 }] });
+  g.finishByIdle();
+  g.tick(31000);
+  assert.equal(g.k.state, 'attract');
+  assert.equal(g.scores.at(-1).name, '???');
+  assert.equal(g.k.climb, null);
+  g.drawn.length = 0;
+  g.tick(16);
+  const total = 10000 + g.scores.at(-1).score;
+  assert.ok(g.drawn.some(text => text.startsWith('THE CLIMB: ' + total.toLocaleString('en-US') + '. ')));
+});
+
+// ----- coming back -----
+test('a returning pilot sees the change since the last flight under the same initials', () => {
+  const g = game();
+  const fly = wait => { g.tick(wait); g.hit(); g.tick(10001); assert.equal(g.k.state, 'entry'); g.tick(700); };
+  g.start();
+  fly(300);
+  g.save('JET');
+  assert.equal(g.k.since, null, 'a first flight has nothing to compare');
+  g.tick(700);
+  g.press('NEXT PILOT');
+  g.tick(2601);
+  fly(600);
+  g.save('KAT');
+  assert.equal(g.k.since, null, 'other initials are another pilot');
+  g.tick(700);
+  g.press('NEXT PILOT');
+  g.tick(2601);
+  fly(200);
+  g.save('JET');
+  const [first, , again] = g.scores;
+  assert.ok(first.rt > again.rt && again.rt >= 120, 'a quicker flick the second time: ' + first.rt + ' then ' + again.rt);
+  assert.ok(again.score > first.score);
+  assert.equal(g.k.since.name, 'JET');
+  assert.equal(g.k.since.flight, 2);
+  assert.equal(g.k.since.score, again.score - first.score);
+  assert.equal(g.k.since.flick, again.rt - first.rt);
+  assert.equal(g.k.since.best, true);
+  g.drawn.length = 0;
+  g.tick(100);
+  const line = 'FLIGHT 2 AS JET: +' + (again.score - first.score) + ' ON THE LAST ONE. FLICK ' + (first.rt - again.rt) + ' MS QUICKER.';
+  assert.ok(g.drawn.includes(line), line);
+});
+
+test('outside booth mode a flight has no climb line, and a slower return is said plainly', () => {
+  const g = game({ search: '', board: [{ name: 'SKY', score: 500000, rt: 300 }] });
+  g.start();
+  g.flyOut();
+  g.save('SKY');
+  assert.equal(g.k.climb, null);
+  const mine = g.scores.at(-1);
+  assert.equal(g.k.since.flight, 2);
+  assert.equal(g.k.since.best, false);
+  g.drawn.length = 0;
+  g.tick(100);
+  assert.equal(g.drawn.some(text => text.includes('THE CLIMB') || text.includes('LIFTS THE BOOTH')), false);
+  const slower = mine.rt - 300;
+  const flick = slower > 0 ? 'FLICK ' + slower + ' MS SLOWER' : slower < 0 ? 'FLICK ' + -slower + ' MS QUICKER' : 'SAME FLICK TIME';
+  const line = 'FLIGHT 2 AS SKY: ' + (500000 - mine.score).toLocaleString('en-US') + ' UNDER THE LAST ONE. ' + flick + '.';
+  assert.ok(g.drawn.includes(line), line);
+});
+
+// ----- a booth day on a stepped clock -----
+// The bot that tools/soak.py drives in a real browser also runs here: it taps and walks away,
+// leaves the initials screen alone, double-clicks SAVE SCORE and lets the results time out, and
+// counts a fault whenever the booth does anything else. Here the clock is stepped and drawing is
+// replaced by doubles, so hours of booth time pass in seconds. It checks the loop's state from
+// one fan to the next over a whole day; it says nothing about frame rate or memory in a browser.
+// SKYFLICK_DAY_HOURS sets the length (default 1; 8 is a full booth day and takes under a minute).
+test('a simulated booth day: turn after turn with no fault and nothing left behind', t => {
+  const hours = Number(process.env.SKYFLICK_DAY_HOURS) || 1;
+  const g = game({ search: '?booth&soak', seed: 2026, quiet: true });
+  const step = 33; // whole milliseconds, as a browser's Date.now() gives them: the turn log refuses anything else
+  for (let ms = 0; ms < hours * 3600000; ms += step) g.tick(step);
+  const soak = g.soak(), log = g.turns.all(), saved = g.scores;
+  assert.deepEqual([...soak.faultLog], []);
+  assert.equal(soak.faults, 0);
+  assert.equal(soak.errors, 0);
+  assert.ok(soak.flights >= hours * 40, 'the station stays busy: ' + soak.flights + ' flights');
+  for (const [what, count] of Object.entries({ walkaways: soak.walkaways, abandons: soak.abandons, doubleClicks: soak.doubleClicks, idleResets: soak.idleResets })) {
+    assert.ok(count > 0, 'the day includes ' + what);
+  }
+  assert.equal(saved.length, soak.saved + soak.abandons, 'every played flight is on the board once, named or as ???');
+  assert.ok(soak.flights - log.length >= 0 && soak.flights - log.length <= 1, 'every started turn is logged; at most one is still open: ' + soak.flights + ' flights, ' + log.length + ' turns in the log');
+  const report = g.turns.report('2026-12-14', NOON + g.now());
+  assert.equal(report.started, log.length);
+  assert.ok(saved.length - report.played >= 0 && saved.length - report.played <= 1, 'a saved score is a played turn');
+  assert.equal(report.untouched, soak.walkaways);
+  assert.ok(saved.every(score => rules.isPace(score.pace) && score.sky === TODAY && score.rules === rules.RULESET));
+  const climb = rules.climbOf(saved);
+  assert.equal(climb.total, saved.reduce((sum, score) => sum + score.score, 0));
+  assert.ok(climb.layer >= 1 && climb.breakers.length === climb.layer);
+  t.diagnostic('booth day on a stepped clock: ' + hours + ' h, ' + soak.flights + ' flights, ' + saved.length + ' scores, ' + soak.walkaways + ' walk-aways, '
+    + soak.abandons + ' abandoned initials, ' + soak.doubleClicks + ' double-clicks, ' + soak.idleResets + ' idle resets, ' + soak.faults + ' faults, median turn '
+    + Math.round(report.medianReady / 1000) + ' s, climb ' + climb.total + ' (' + climb.name + ')');
+});

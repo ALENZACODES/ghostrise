@@ -336,3 +336,91 @@ export function friendGhost(rawScore, rawName) {
   const name = cleanName(rawName);
   return { name: name === ANON ? 'FRIEND' : name, score, pace: modelPace(score), recorded: false, linked: true, unnamed: name === ANON };
 }
+
+// ----- the climb: every saved flight lifts the booth -----
+// A day's saved flights on one sky and rules add up to one altitude, shown on the second screen
+// and on a booth station. Layers sit at CLIMB_STEP and at every doubling after it: the first comes
+// within a handful of flights, each one takes as long as all the earlier ones together, and there
+// is always another above. The step and the names are design choices, like the title thresholds.
+export const CLIMB_STEP = 50000;
+export const CLIMB_LAYERS = ['CLOUD DECK', 'THUNDERHEADS', 'STRATOSPHERE', 'AURORA', 'LOW ORBIT', 'MOON'];
+
+// Altitude at which layer `n` is reached. Layer 0 is the runway.
+export function climbFloor(n) {
+  return n > 0 ? CLIMB_STEP * 2 ** (n - 1) : 0;
+}
+
+export function climbName(n) {
+  return n <= 0 ? 'RUNWAY' : n <= CLIMB_LAYERS.length ? CLIMB_LAYERS[n - 1] : 'DEEP SKY ' + (n - CLIMB_LAYERS.length);
+}
+
+// Where an altitude stands: its layer, the next one and the share of the way there.
+export function climbAt(total) {
+  const altitude = Math.max(0, Math.round(total) || 0);
+  let layer = 0;
+  while (altitude >= climbFloor(layer + 1)) layer++;
+  const floor = climbFloor(layer), next = climbFloor(layer + 1);
+  return {
+    total: altitude, layer, name: climbName(layer), floor, next, nextName: climbName(layer + 1),
+    toNext: next - altitude, part: (altitude - floor) / (next - floor)
+  };
+}
+
+const byTime = (a, b) => a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+// The day's climb from its flights, oldest first: the altitude, and the flight that carried the
+// booth into each layer. It is worked out from the scores themselves and stored nowhere, so a
+// score that staff remove takes its lift with it.
+export function climbOf(flights) {
+  let total = 0, layer = 0;
+  const breakers = [];
+  for (const e of [...flights].sort(byTime)) {
+    total += e.score;
+    while (total >= climbFloor(layer + 1)) {
+      layer++;
+      breakers.push({ layer, name: climbName(layer), pilot: e.name, ts: e.ts, id: e.id });
+    }
+  }
+  return { ...climbAt(total), flights: flights.length, breakers };
+}
+
+// What one more flight does to a climb: its lift, and the highest layer it reaches, if any.
+export function climbGain(before, score) {
+  const from = climbAt(before), to = climbAt(from.total + Math.max(0, Math.round(score) || 0));
+  return { gain: to.total - from.total, to, broke: to.layer > from.layer ? to.name : '' };
+}
+
+// ----- coming back: the same initials on the same board -----
+// Initials are all the game knows about a pilot, and two fans can share them. So these readings
+// are worded "as JET" on screen and reported as counts of initials, never as counts of people.
+
+// This flight against the last one saved under the same initials, or null for a first flight.
+export function sinceLast(flights, entry) {
+  if (!entry || entry.name === ANON) return null;
+  const earlier = flights.filter(e => e.name === entry.name && e.id !== entry.id && byTime(e, entry) < 0);
+  if (!earlier.length) return null;
+  const last = earlier.reduce((a, b) => (byTime(a, b) < 0 ? b : a));
+  return {
+    name: entry.name, flight: earlier.length + 1, score: entry.score - last.score,
+    flick: entry.rt > 0 && last.rt > 0 ? entry.rt - last.rt : null,
+    best: earlier.every(e => e.score < entry.score)
+  };
+}
+
+// Initials with more than one flight: how the latest flight compares with the first one.
+export function returning(flights) {
+  const byName = new Map();
+  for (const e of [...flights].sort(byTime)) {
+    if (e.name === ANON) continue;
+    if (!byName.has(e.name)) byName.set(e.name, []);
+    byName.get(e.name).push(e);
+  }
+  const back = [...byName.values()].filter(list => list.length > 1);
+  const change = back.map(list => list[list.length - 1].score - list[0].score);
+  const flick = back.filter(list => list[0].rt > 0 && list[list.length - 1].rt > 0).map(list => list[list.length - 1].rt - list[0].rt);
+  return {
+    initials: back.length, flights: back.reduce((sum, list) => sum + list.length, 0),
+    improved: change.filter(v => v > 0).length, medianScore: median(change),
+    timed: flick.length, medianFlick: median(flick)
+  };
+}
