@@ -11,7 +11,7 @@
 | Game | https://alenza.dev/ghostrise/ |
 | Booth mode | https://alenza.dev/ghostrise/?booth |
 | Second screen | https://alenza.dev/ghostrise/board.html |
-| Demo video | https://youtu.be/Ix0ms0KJeWA |
+| Demo video | https://youtu.be/To3N1BTs__g |
 | Event setup | [BOOTH.md](BOOTH.md) |
 
 Built for Category 3 (Event Mini Game) of the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026. This checkout is build **2026.12.14-9**, using the `sky-v2` course rules. Check the build shown on the booth title screen when comparing the hosted game with this checkout.
