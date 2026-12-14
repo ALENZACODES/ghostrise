@@ -1,0 +1,57 @@
+name: Tests
+on:
+  push:
+  pull_request:
+
+jobs:
+  relay:
+    name: Booth relay (Java 21)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile with every warning on
+        run: |
+          mkdir -p out/main out/test
+          javac -Xlint:all -Werror -d out/main $(find server/src -name '*.java')
+          javac -Xlint:all -Werror -cp out/main -d out/test $(find server/test -name '*.java')
+      - name: Relay tests
+        run: java -cp out/main:out/test dev.skyflick.relay.RelayTest
+
+  game:
+    name: Game rules, leaderboard and project files (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test
+
+  booth:
+    name: Booth loop in a real browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright
+      - name: Serve the game and start a relay
+        run: |
+          mkdir -p out/main
+          javac -d out/main $(find server/src -name '*.java')
+          python3 -m http.server 8000 --bind 127.0.0.1 > /dev/null 2>&1 &
+          SKYFLICK_STAFF_KEY=ci-staff java -cp out/main dev.skyflick.relay.Relay --port 8090 --web . --data "$RUNNER_TEMP/scores.jsonl" > /dev/null 2>&1 &
+          sleep 2
+      - name: Booth checks
+        env:
+          SKYFLICK_STAFF_KEY: ci-staff
+        run: python3 tools/booth_checks.py http://127.0.0.1:8000 http://127.0.0.1:8090
