@@ -1,14 +1,15 @@
 package dev.skyflick.relay;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -16,77 +17,157 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Thread-safe score store. Every accepted score is appended as one JSON line and forced to disk
- * before the station is told it was saved, so a power cut at the booth cannot lose a score that was
- * acknowledged. A half-written last line is skipped on restart and does not damage the next one.
+ * Thread-safe score journal. Scores, removals and day resets are forced to the same append-only
+ * file before memory changes or the station receives a success response. Existing score-only
+ * files can be read unchanged. Removal records keep delayed retries from restoring staff removals.
  */
 public final class ScoreBook implements AutoCloseable {
     private static final Comparator<Score> RANKING =
-            Comparator.comparingInt(Score::score).reversed().thenComparingLong(Score::ts);
+            Comparator.comparingInt(Score::score).reversed().thenComparingLong(Score::ts).thenComparing(Score::id);
 
     private final Map<String, Score> byId = new LinkedHashMap<>();
+    private final Map<String, String> removedIds = new LinkedHashMap<>(); // id -> day, including cleared scores
+    private final Map<String, Long> clearedAt = new LinkedHashMap<>();
     private final Path file;
-    private FileChannel log; // opened on the first write and again after the file is rewritten
+    private final JournalIO io;
+    private FileChannel log;
+    private IOException recoveryFailure;
 
     public ScoreBook(Path file) throws IOException {
+        this(file, new JournalIO());
+    }
+
+    // Tests replace only the disk boundary to fail a real write, force or rollback deterministically.
+    ScoreBook(Path file, JournalIO io) throws IOException {
         this.file = file;
+        this.io = io;
         if (file != null && Files.exists(file)) {
-            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-                if (line.isBlank()) {
-                    continue;
-                }
-                try {
-                    Score s = Score.fromMap(Json.parseObject(line));
-                    byId.put(s.id(), s);
-                } catch (IllegalArgumentException ex) {
-                    System.err.println("Skipping damaged line in " + file + ": " + ex.getMessage());
+            try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.isBlank()) {
+                        continue;
+                    }
+                    try {
+                        replay(Json.parseObject(line));
+                    } catch (IllegalArgumentException ex) {
+                        System.err.println("Skipping damaged line in " + file + ": " + ex.getMessage());
+                    }
                 }
             }
         }
     }
 
-    /** Adds a score. Returns false when the id is already known (clients retry safely). */
+    private void replay(Map<String, Object> record) {
+        Object op = record.get("op");
+        if (op == null) {
+            Score s = Score.fromMap(record);
+            if (!retired(s)) {
+                byId.putIfAbsent(s.id(), s);
+            }
+        } else if (op.equals("remove")) {
+            String id = text(record, "id"), day = text(record, "day");
+            if (!id.matches("[a-z0-9]{4,24}")) {
+                throw new IllegalArgumentException("bad removed id");
+            }
+            checkDay(day);
+            byId.remove(id);
+            removedIds.put(id, day);
+        } else if (op.equals("clear")) {
+            String day = text(record, "day");
+            checkDay(day);
+            Object value = record.get("at");
+            if (!(value instanceof Double at) || !Double.isFinite(at) || at < 1 || at > 9_007_199_254_740_991d
+                    || at != Math.floor(at)) {
+                throw new IllegalArgumentException("bad reset time");
+            }
+            applyClear(day, at.longValue());
+        } else {
+            throw new IllegalArgumentException("unknown journal operation");
+        }
+    }
+
+    private static String text(Map<String, Object> record, String key) {
+        if (!(record.get(key) instanceof String value)) {
+            throw new IllegalArgumentException("missing " + key);
+        }
+        return value;
+    }
+
+    static void checkDay(String day) {
+        try {
+            LocalDate.parse(day);
+        } catch (DateTimeException invalid) {
+            throw new IllegalArgumentException("bad day", invalid);
+        }
+    }
+
+    /** Adds a score. Known or retired ids return false, so retries cannot replace or revive them. */
     public synchronized boolean add(Score s) throws IOException {
-        if (byId.containsKey(s.id())) {
+        if (byId.containsKey(s.id()) || retired(s)) {
             return false;
         }
-        if (file != null) {
-            append(s.toJson()); // on disk first: a score is only accepted once it is safe
-        }
+        append(s.toJson());
         byId.put(s.id(), s);
         return true;
     }
 
+    /** Staff removals also reject old offline scores from a day cleared before they were uploaded. */
+    public synchronized boolean retired(Score s) {
+        if (byId.containsKey(s.id())) {
+            return false; // a duplicate refers to the stored score, whatever fields the retry contains
+        }
+        long cutoff = clearedAt(s.day());
+        return removedIds.containsKey(s.id()) || (cutoff > 0 && s.ts() <= cutoff);
+    }
+
     private void append(String line) throws IOException {
+        if (recoveryFailure != null) {
+            throw new IOException("Score log recovery failed; restart the relay before saving again", recoveryFailure);
+        }
+        if (file == null) {
+            return;
+        }
         if (log == null) {
-            boolean tornTail = Files.exists(file) && Files.size(file) > 0 && !endsWithNewline(file);
-            log = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
-            if (tornTail) {
-                write("\n"); // a power cut left half a line: start the next score on a line of its own
+            log = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        }
+        long start = log.size();
+        try {
+            boolean tornTail = start > 0 && !endsWithNewline(start);
+            log.position(start);
+            ByteBuffer bytes = ByteBuffer.wrap(((tornTail ? "\n" : "") + line + "\n").getBytes(StandardCharsets.UTF_8));
+            while (bytes.hasRemaining()) {
+                if (io.write(log, bytes) <= 0) {
+                    throw new IOException("No progress writing score log");
+                }
             }
+            io.force(log);
+        } catch (IOException failure) {
+            // A failed or partial append must not be joined to the next score. If rollback cannot be
+            // confirmed, stop accepting writes; reopening the journal reconciles the actual file.
+            try {
+                io.truncate(log, start);
+                io.force(log);
+            } catch (IOException rollback) {
+                failure.addSuppressed(rollback);
+                recoveryFailure = rollback;
+            }
+            try {
+                close();
+            } catch (IOException closing) {
+                failure.addSuppressed(closing);
+                recoveryFailure = closing;
+            }
+            throw failure;
         }
-        write(line + "\n");
-        log.force(false);
     }
 
-    private void write(String text) throws IOException {
-        ByteBuffer buf = ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
-        int expected = buf.remaining();
-        int written = 0;
-        while (buf.hasRemaining()) {
-            written += log.write(buf);
+    private boolean endsWithNewline(long size) throws IOException {
+        ByteBuffer last = ByteBuffer.allocate(1);
+        if (log.read(last, size - 1) != 1) {
+            throw new IOException("Could not read score log tail");
         }
-        if (written != expected) {
-            throw new IOException("short write to " + file + ": " + written + " of " + expected + " bytes");
-        }
-    }
-
-    private static boolean endsWithNewline(Path file) throws IOException {
-        try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ)) {
-            ByteBuffer last = ByteBuffer.allocate(1);
-            ch.read(last, ch.size() - 1);
-            return last.get(0) == '\n';
-        }
+        return last.get(0) == '\n';
     }
 
     public synchronized List<Score> day(String day) {
@@ -102,59 +183,86 @@ public final class ScoreBook implements AutoCloseable {
 
     public List<Score> top(String day, int limit) {
         List<Score> d = day(day);
-        return d.subList(0, Math.min(limit, d.size()));
+        return d.subList(0, Math.max(0, Math.min(limit, d.size())));
     }
 
-    public int rankOf(Score s) {
-        return day(s.day()).indexOf(s) + 1;
+    public synchronized int rankOf(Score s) {
+        Score stored = byId.get(s.id());
+        return stored == null ? 0 : day(stored.day()).indexOf(stored) + 1;
     }
 
     public synchronized int size() {
         return byId.size();
     }
 
-    /** Staff: takes one score off the board. Returns false when the id is not known. */
+    /** Staff: the durable removal is written before the visible board changes. */
     public synchronized boolean remove(String id) throws IOException {
-        if (byId.remove(id) == null) {
+        Score s = byId.get(id);
+        if (s == null) {
             return false;
         }
-        rewrite();
+        append("{\"op\":\"remove\",\"id\":" + Json.quote(id) + ",\"day\":" + Json.quote(s.day()) + "}");
+        byId.remove(id);
+        removedIds.put(id, s.day());
         return true;
     }
 
     public synchronized int clearDay(String day) throws IOException {
+        checkDay(day);
+        long at = Math.max(System.currentTimeMillis(), clearedAt(day));
+        // Even an empty day needs a durable cutoff for scores still queued at offline stations.
+        append("{\"op\":\"clear\",\"day\":" + Json.quote(day) + ",\"at\":" + at + "}");
+        return applyClear(day, at);
+    }
+
+    private int applyClear(String day, long at) {
         int before = byId.size();
-        byId.values().removeIf(s -> s.day().equals(day));
-        if (byId.size() != before) {
-            rewrite();
-        }
+        byId.values().removeIf(s -> {
+            if (!s.day().equals(day)) {
+                return false;
+            }
+            removedIds.put(s.id(), day);
+            return true;
+        });
+        clearedAt.merge(day, at, Math::max);
         return before - byId.size();
     }
 
-    /** Writes the whole file again through a temporary file, so a crash leaves the old or the new one. */
-    private void rewrite() throws IOException {
-        if (file == null) {
-            return;
-        }
-        close(); // Windows will not replace a file that is still open
-        List<String> lines = new ArrayList<>();
-        for (Score s : byId.values()) {
-            lines.add(s.toJson());
-        }
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.write(tmp, lines, StandardCharsets.UTF_8);
-        try {
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-        }
+    public synchronized long clearedAt(String day) {
+        return clearedAt.getOrDefault(day, 0L);
+    }
+
+    /** One consistent view, including deletion history when the ranked list has to be truncated. */
+    public synchronized Snapshot snapshot(String day, int limit) {
+        List<Score> all = day(day);
+        List<String> removed = removedIds.entrySet().stream().filter(e -> e.getValue().equals(day)).map(Map.Entry::getKey).toList();
+        int end = Math.max(0, Math.min(limit, all.size()));
+        return new Snapshot(List.copyOf(all.subList(0, end)), removed, clearedAt(day), all.size(), end == all.size());
+    }
+
+    public record Snapshot(List<Score> scores, List<String> removed, long clearedAt, int count, boolean complete) {
     }
 
     @Override
     public synchronized void close() throws IOException {
-        if (log != null) {
-            log.close();
-            log = null;
+        FileChannel open = log;
+        log = null;
+        if (open != null) {
+            open.close();
+        }
+    }
+
+    static class JournalIO {
+        int write(FileChannel channel, ByteBuffer bytes) throws IOException {
+            return channel.write(bytes);
+        }
+
+        void force(FileChannel channel) throws IOException {
+            channel.force(true);
+        }
+
+        void truncate(FileChannel channel, long size) throws IOException {
+            channel.truncate(size);
         }
     }
 }

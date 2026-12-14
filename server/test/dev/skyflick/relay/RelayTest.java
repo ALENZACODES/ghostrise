@@ -48,6 +48,7 @@ public final class RelayTest {
         names();
         ranking();
         persistence(dir);
+        JournalTest.run(dir);
         http(dir);
         stationKey(dir);
         screensAndShutdown(dir);
@@ -137,8 +138,15 @@ public final class RelayTest {
             check("higher score ranks first, earlier time breaks ties",
                     b.top(DAY, 3).stream().map(Score::name).toList().equals(List.of("BBB", "CCC", "AAA")));
             check("duplicate id ignored (safe client retries)", !b.add(score("aaaa1", "AAA", 500, 1)) && b.size() == 3);
+            check("duplicate id with changed fields keeps the stored score and rank",
+                    !b.add(score("aaaa2", "NEW", 1, 99)) && b.rankOf(score("aaaa2", "NEW", 1, 99)) == 1
+                            && b.top(DAY, 1).getFirst().name().equals("BBB"));
             check("remove takes exactly one score off", b.remove("aaaa2") && !b.remove("aaaa2") && b.size() == 2
                     && b.top(DAY, 3).stream().map(Score::name).toList().equals(List.of("CCC", "AAA")));
+            b.add(score("tie02", "TWO", 1000, 4));
+            b.add(score("tie01", "ONE", 1000, 4));
+            check("score and time ties use the same id order at every station",
+                    b.top(DAY, 2).stream().map(Score::id).toList().equals(List.of("tie01", "tie02")));
         }
     }
 
@@ -233,7 +241,7 @@ public final class RelayTest {
             check("serves the game and marks the page as relay-served", home.body().contains("ok") && home.body().contains(Relay.MARKER));
             check("serves game scripts with the right type", send(c, HttpRequest.newBuilder(URI.create(base + "/js/game.js")))
                     .headers().firstValue("Content-Type").orElse("").startsWith("text/javascript"));
-            check("answers same-origin only (no cross-origin header)", home.headers().firstValue("Access-Control-Allow-Origin").isEmpty()
+            check("omits cross-origin response headers", home.headers().firstValue("Access-Control-Allow-Origin").isEmpty()
                     && send(c, HttpRequest.newBuilder(URI.create(base + "/api/health"))).headers().firstValue("Access-Control-Allow-Origin").isEmpty());
             check("blocks path traversal", status(c, base + "/..%2f..%2fetc%2fpasswd") == 404);
             int[] hidden = {status(c, base + "/.idea/misc.xml"), status(c, base + "/qodana.yaml"), status(c, base + "/README.md"),
@@ -278,6 +286,10 @@ public final class RelayTest {
             }
             long ms = (System.nanoTime() - t0) / 1_000_000;
             check("500 parallel score posts all stored (" + ms + " ms)", book.day(DAY).size() == 501);
+            HttpResponse<String> full = send(c, HttpRequest.newBuilder(URI.create(base + "/api/scores?sync=1&limit=2000&day=" + DAY)));
+            check("a 501-score day syncs completely instead of stopping at 500",
+                    full.statusCode() == 200 && full.body().contains("\"count\":501") && full.body().contains("\"complete\":true")
+                            && full.headers().firstValue("X-Score-Count").orElse("").equals("501"));
             HttpResponse<String> del = send(c, HttpRequest.newBuilder(URI.create(base + "/api/scores?day=" + DAY)).header("X-Staff-Key", "staff123").DELETE());
             check("staff reset clears the day", del.statusCode() == 200 && book.day(DAY).isEmpty());
             HttpRequest.Builder board = HttpRequest.newBuilder(URI.create(base + "/api/scores?day=" + DAY));
@@ -285,6 +297,7 @@ public final class RelayTest {
                     send(c, board).headers().firstValue("X-Cleared-At").isPresent()
                             && send(c, HttpRequest.newBuilder(URI.create(base + "/api/scores?day=2027-01-13"))).headers().firstValue("X-Cleared-At").isEmpty());
             check("leaderboard screens are told about the reset", tv.saw("reset", DAY, 3000));
+            check("reset events carry the persisted cutoff", tv.saw("reset", "\"clearedAt\":", 3000));
         } finally {
             relay.stop();
             c.shutdownNow();

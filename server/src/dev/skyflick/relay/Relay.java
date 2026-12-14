@@ -65,8 +65,6 @@ public final class Relay {
 
     private final AtomicInteger dropped = new AtomicInteger();
     private final Set<BlockingQueue<String>> screens = ConcurrentHashMap.newKeySet();
-    /** When staff last cleared each day, so stations can tell "cleared" from "this relay has no scores". */
-    private final Map<String, Long> clearedAt = new ConcurrentHashMap<>();
     private final ScoreBook book;
     private final Path webRoot;
     private final String staffKey;
@@ -196,16 +194,25 @@ public final class Relay {
 
     private void scores(HttpExchange ex) throws IOException {
         try (ex) {
-            Map<String, String> q = query(ex);
+            Map<String, String> q;
+            try {
+                q = query(ex);
+                ScoreBook.checkDay(q.getOrDefault("day", LocalDate.now().toString()));
+            } catch (IllegalArgumentException bad) {
+                send(ex, 400, "{\"ok\":false,\"error\":\"bad query\"}");
+                return;
+            }
             String day = q.getOrDefault("day", LocalDate.now().toString());
             switch (ex.getRequestMethod()) {
                 case "GET" -> {
-                    int limit = Math.max(1, Math.min(500, parseInt(q.get("limit"), 50)));
-                    Long cleared = clearedAt.get(day);
-                    if (cleared != null) {
-                        ex.getResponseHeaders().set("X-Cleared-At", Long.toString(cleared));
+                    int limit = Math.max(1, Math.min(2000, parseInt(q.get("limit"), 50)));
+                    ScoreBook.Snapshot snapshot = book.snapshot(day, limit);
+                    ex.getResponseHeaders().set("X-Scores-Complete", Boolean.toString(snapshot.complete()));
+                    ex.getResponseHeaders().set("X-Score-Count", Integer.toString(snapshot.count()));
+                    if (snapshot.clearedAt() > 0) {
+                        ex.getResponseHeaders().set("X-Cleared-At", Long.toString(snapshot.clearedAt()));
                     }
-                    send(ex, 200, array(book.top(day, limit)));
+                    send(ex, 200, "1".equals(q.get("sync")) ? snapshotJson(snapshot) : array(snapshot.scores()));
                 }
                 case "POST" -> post(ex);
                 case "DELETE" -> {
@@ -214,18 +221,25 @@ public final class Relay {
                         return;
                     }
                     String id = q.get("id");
-                    if (id != null) {
-                        boolean removed = book.remove(id);
-                        if (removed) {
-                            broadcast("remove", "{\"id\":" + Json.quote(id) + "}");
+                    int removed;
+                    try {
+                        synchronized (book) {
+                            if (id != null) {
+                                boolean found = book.remove(id);
+                                removed = found ? 1 : 0;
+                                if (found) {
+                                    broadcast("remove", "{\"id\":" + Json.quote(id) + "}");
+                                }
+                            } else {
+                                removed = book.clearDay(day);
+                                broadcast("reset", "{\"day\":" + Json.quote(day) + ",\"clearedAt\":" + book.clearedAt(day) + "}");
+                            }
                         }
-                        send(ex, 200, "{\"ok\":true,\"removed\":" + (removed ? 1 : 0) + "}");
-                    } else {
-                        int removed = book.clearDay(day);
-                        clearedAt.put(day, System.currentTimeMillis());
-                        broadcast("reset", "{\"day\":" + Json.quote(day) + "}");
-                        send(ex, 200, "{\"ok\":true,\"removed\":" + removed + "}");
+                    } catch (IOException failure) {
+                        unavailable(ex, failure);
+                        return;
                     }
+                    send(ex, 200, "{\"ok\":true,\"removed\":" + removed + "}");
                 }
                 default -> send(ex, 405, "{\"ok\":false}");
             }
@@ -251,11 +265,33 @@ public final class Relay {
             send(ex, 400, "{\"ok\":false,\"error\":" + Json.quote(bad.getMessage()) + "}");
             return;
         }
-        boolean added = book.add(s);
-        if (added) {
-            broadcast("score", s.toJson());
+        boolean retired;
+        boolean added;
+        int rank;
+        try {
+            synchronized (book) {
+                retired = book.retired(s);
+                added = !retired && book.add(s);
+                rank = book.rankOf(s);
+                if (added) {
+                    broadcast("score", s.toJson());
+                }
+            }
+        } catch (IOException failure) {
+            unavailable(ex, failure);
+            return;
         }
-        send(ex, added ? 201 : 200, "{\"ok\":true,\"added\":" + added + ",\"rank\":" + book.rankOf(s) + "}");
+        if (retired) {
+            send(ex, 410, "{\"ok\":false,\"removed\":true,\"error\":\"score removed by staff\"}");
+            return;
+        }
+        send(ex, added ? 201 : 200, "{\"ok\":true,\"added\":" + added + ",\"rank\":" + rank + "}");
+    }
+
+    private static void unavailable(HttpExchange ex, IOException failure) throws IOException {
+        System.err.println("Could not confirm score log write: " + failure.getMessage());
+        ex.getResponseHeaders().set("Retry-After", "5");
+        send(ex, 503, "{\"ok\":false,\"error\":\"score log unavailable; keep the score queued\"}");
     }
 
     /** Compares two keys without stopping at the first different character. */
@@ -355,9 +391,20 @@ public final class Relay {
         return j.toString();
     }
 
+    private static String snapshotJson(ScoreBook.Snapshot snapshot) {
+        StringJoiner removed = new StringJoiner(",", "[", "]");
+        for (String id : snapshot.removed()) {
+            removed.add(Json.quote(id));
+        }
+        return "{\"scores\":" + array(snapshot.scores()) + ",\"removed\":" + removed
+                + ",\"clearedAt\":" + snapshot.clearedAt() + ",\"count\":" + snapshot.count()
+                + ",\"complete\":" + snapshot.complete() + "}";
+    }
+
     private static void send(HttpExchange ex, int code, String body) throws IOException {
         byte[] b = body.getBytes(StandardCharsets.UTF_8);
         Headers h = ex.getResponseHeaders();
+        h.set("Cache-Control", "no-store");
         if (!h.containsKey("Content-Type")) {
             h.set("Content-Type", "application/json; charset=utf-8");
         }
