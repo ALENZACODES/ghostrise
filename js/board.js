@@ -13,7 +13,8 @@ const PHASE = ['FLICK', 'TRACK', 'STORM'];
 const rows = new Map(); // row elements by score id, kept so a row can slide when the order changes
 let flashId = null, flashTimer = null;
 let run = null, runTimer = null; // the flight in progress on this machine, if any
-if (STAFF) document.body.classList.add('staff');
+let latestId = null, rememberedKey = '';
+if (STAFF) { document.body.classList.add('staff'); $('staff-tools').hidden = false; }
 
 // ----- the list -----
 function models() {
@@ -87,6 +88,8 @@ function paint(list) {
 // ----- the card on the right: the flight in progress, or the latest finished one -----
 function card() {
   const day = today();
+  latestId = null;
+  $('remove-latest').disabled = true;
   $('latest').classList.toggle('flying', !!run);
   $('lbarwrap').hidden = !run || run.end;
   if (run) {
@@ -99,6 +102,8 @@ function card() {
   }
   $('ltitle').textContent = 'LATEST FLIGHT';
   const l = Store.top(day, Infinity).reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
+  latestId = l ? l.id : null;
+  $('remove-latest').disabled = !l;
   $('lname').textContent = l ? l.name + '  #' + Store.rankOf(l) : '---';
   $('lscore').textContent = l ? l.score.toLocaleString('en-US') : '0';
   $('lstats').textContent = l ? l.acc + '% accuracy, ' + (l.rt ? l.rt + ' ms flick' : 'no flick time') + ', x' + l.combo + ' combo' : '';
@@ -112,6 +117,7 @@ function render() {
   $('bestrt').textContent = st.bestRt ? st.bestRt + ' ms' : '-';
   $('avgacc').textContent = st.runs ? st.avgAcc + '%' : '-';
   $('date').textContent = "TODAY'S TOP PILOTS  /  " + new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  footer();
 }
 
 function flash(id) {
@@ -144,8 +150,12 @@ onChange(msg => {
 
 // ----- staff tools -----
 function staffKey() {
-  let key = sessionStorage.getItem(STAFF_KEY);
-  if (!key) { key = prompt('Staff key for the booth relay'); if (key) sessionStorage.setItem(STAFF_KEY, key); }
+  let key = rememberedKey;
+  try { key = key || sessionStorage.getItem(STAFF_KEY); } catch (e) { /* use the key for this window */ }
+  if (!key) {
+    key = prompt('Staff key for the booth relay');
+    if (key) { rememberedKey = key; try { sessionStorage.setItem(STAFF_KEY, key); } catch (e) { /* this window only */ } }
+  }
   return key;
 }
 // With a relay, the relay's copy is the one that counts: change it there first.
@@ -154,12 +164,16 @@ async function onRelay(query) {
   if (!Relay.on) { alert('The booth relay is not answering. Nothing was changed.'); return false; }
   const key = staffKey();
   if (!key) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const r = await fetch('api/scores?' + query, { method: 'DELETE', headers: { 'X-Staff-Key': key } });
+    const r = await fetch('api/scores?' + query, { method: 'DELETE', headers: { 'X-Staff-Key': key }, signal: controller.signal });
     if (r.ok) return true;
-    sessionStorage.removeItem(STAFF_KEY);
+    rememberedKey = '';
+    try { sessionStorage.removeItem(STAFF_KEY); } catch (e) { /* no stored key to clear */ }
     alert(r.status === 403 ? 'The relay did not accept that staff key.' : 'The relay could not do that (' + r.status + ').');
-  } catch (e) { alert('The booth relay is not answering. Nothing was changed.'); }
+  } catch (e) { alert('No confirmation from the relay. Check the board before retrying.'); }
+  finally { clearTimeout(timer); }
   return false;
 }
 async function removeScore(id) {
@@ -169,21 +183,33 @@ async function removeScore(id) {
 }
 async function resetDay() {
   if (!confirm('Clear today\'s leaderboard on every screen?')) return;
-  if (await onRelay('day=' + today())) { Store.clearDay(); render(); }
+  if (await onRelay('day=' + today())) {
+    if (Relay.expected) await Relay.pull();
+    else Store.clearDay();
+    render();
+  }
 }
-addEventListener('keydown', e => {
-  if (e.key === 'e' || e.key === 'E') {
+function exportDay() {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([Store.csv()], { type: 'text/csv' }));
     a.download = 'skyflick-' + today() + '.csv'; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  }
+}
+$('export-day').addEventListener('click', exportDay);
+$('clear-day').addEventListener('click', resetDay);
+$('remove-latest').addEventListener('click', () => { if (latestId) removeScore(latestId); });
+addEventListener('keydown', e => {
+  if (e.key === 'e' || e.key === 'E') exportDay();
   if (STAFF && e.key === 'R' && e.shiftKey) resetDay();
 });
 
 function footer() {
-  const where = Relay.expected ? 'Live from the booth relay.' : 'Scores are kept on this machine. No internet needed.';
-  $('foot').textContent = STAFF ? 'STAFF: E saves today as CSV. Shift+R clears today. "remove" takes one score off.  /  build ' + BUILD : where;
+  let where = Relay.expected ? (Relay.on ? 'Booth relay connected.' : 'Relay unavailable. Showing scores already on this screen.') : 'Scores on this browser. No internet needed while loaded.';
+  if (!Store.persistent) where += ' Storage unavailable: keep this window open and export scores.';
+  if (Relay.queued) where += ' ' + Relay.queued + ' waiting to upload.';
+  if (Relay.needsKey) where += ' Station key needed.';
+  if (Relay.lastError) where += ' ' + Relay.lastError;
+  $('foot').textContent = (STAFF ? 'STAFF / ' : '') + where + (STAFF ? ' / build ' + BUILD : '');
 }
 
 Relay.detect().then(() => {
@@ -192,5 +218,10 @@ Relay.detect().then(() => {
   Relay.listen(m => { if (m.type === 'score') flash(m.entry.id); render(); });
 });
 footer();
+setInterval(footer, 1000);
 setInterval(render, 30000); // also rolls over at midnight
 render();
+
+if ('serviceWorker' in navigator && window.isSecureContext && !params.has('soak')) {
+  navigator.serviceWorker.register('sw.js?v=' + encodeURIComponent(BUILD), { type: 'module', updateViaCache: 'none' }).catch(() => {});
+}

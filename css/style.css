@@ -51,6 +51,12 @@ body.board{background:transparent;font-weight:900}html:has(body.board){backgroun
 .stats label{font-size:1.4vh;color:#7cc4ff;letter-spacing:.08em}
 .cta{text-align:center;color:#ffd23f;font-size:2.4vh;margin:0}
 .board footer{text-align:center;font-family:system-ui,sans-serif;font-weight:700;color:rgba(255,255,255,.45);font-size:1.4vh;margin-top:1vh;min-height:1.8vh}
+.board footer p{margin:0}
+#staff-tools{display:flex;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap}
+#staff-tools[hidden]{display:none}
+#staff-tools button{min-height:44px;padding:8px 14px;border:1px solid #3ad6ff;border-radius:9px;background:#172454;color:#f4f8ff;font:700 13px system-ui,sans-serif;cursor:pointer}
+#staff-tools button:disabled{opacity:.4;cursor:default}
+#staff-tools button:focus-visible{outline:3px solid #ffd23f;outline-offset:3px}
 @media (max-width:800px){
   .cols{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto;gap:1.5vh}
   .board aside .stats,.board aside .cta{display:none}
