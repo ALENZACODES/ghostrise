@@ -1,0 +1,45 @@
+{
+ "date": "2026-12-14",
+ "build": "2026.12.14-2",
+ "page": "index.html?soak&booth&fill=2000",
+ "browser": "headless Chrome 158.0.8127.107",
+ "viewport": "1280x720",
+ "note": "2-core cloud machine with no GPU, so every frame is drawn in software",
+ "minutes": 30,
+ "flights": 36,
+ "saved": 28,
+ "walkaways": 4,
+ "abandoned": 3,
+ "doubleClicks": 5,
+ "idleResets": 4,
+ "faults": 0,
+ "faultLog": [],
+ "errors": 0,
+ "frames": 107959,
+ "fps": 59.9,
+ "frameMs": {
+  "p50": 17,
+  "p95": 17,
+  "p99": 17
+ },
+ "longFrames": 28,
+ "longFramePct": 0.03,
+ "maxTargets": 5,
+ "maxParticles": 188,
+ "heapStartMB": 1.28,
+ "heapNowMB": 4.8,
+ "boardSize": 2000,
+ "pageErrors": [],
+ "heapAfterGcMB": {
+  "samples": 36,
+  "first": 1.06,
+  "last": 2.24,
+  "min": 1.06,
+  "max": 2.31
+ },
+ "score": {
+  "lowest": 38638,
+  "median": 47058,
+  "highest": 72994
+ }
+}
