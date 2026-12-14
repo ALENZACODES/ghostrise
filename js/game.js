@@ -15,6 +15,7 @@ const AUTOMATED = SOAK || CAPTURE || navigator.webdriver === true;
 const CHALLENGE = Math.max(0, parseInt(params.get('beat') || '0', 10) || 0);
 const RUN = SOAK && params.get('run') ? Math.max(5, +params.get('run')) : R.RUN_SECONDS;
 if (SOAK) Store.ns = '.soak';
+else if (CAPTURE) Store.ns = '.capture';
 if (params.has('mute')) Sfx.muted = true; // staff: open a station with ?booth&mute to keep it silent
 
 const PHASES = [
@@ -54,6 +55,7 @@ let banner = null;
 let initials = [' ', ' ', ' '], slot = 0;
 let lastEntry = null, toast = null;
 let mouse = { x: -99, y: -99 };
+let offlineState = window.isSecureContext ? 'offline cache loading' : 'relay needed to reload';
 
 function setState(s) { state = s; stateT = 0; lastInput = realT; buttons = []; }
 // The last frantic click of a run, or the second half of a double-click, must not land on a button
@@ -119,6 +121,7 @@ function wantFullscreen() {
 function onPointer(x, y, ts = performance.now()) {
   lastInput = realT;
   Sfx.init();
+  if (state === 'play' && ts - g.startedAt >= (RUN + 2.4) * 1000) { endRun(); return; }
   if (locked()) return;
   for (let i = buttons.length - 1; i >= 0; i--) {
     const b = buttons[i];
@@ -218,15 +221,28 @@ function shoot(x, y, ts) {
 
 // ----- flow -----
 function startCountdown() {
-  newRun(); g.t = -2.4; setState('play'); Sfx.whoosh();
+  if (BOOTH) { initials = [' ', ' ', ' ']; slot = 0; lastEntry = null; }
+  slow = 0; shake = 0; flash = 0; banner = null;
+  newRun(); g.startedAt = CAPTURE ? frameNow : performance.now();
+  g.t = -2.4; setState('play'); Sfx.whoosh();
   if (!SOAK) Sfx.startMusic();
 }
 // Back to the title for the next fan: nothing of the last player stays behind.
 function toAttract() {
   setState('attract'); Sfx.stopMusic(); g = null;
+  slow = 0; shake = 0; flash = 0; banner = null;
   initials = [' ', ' ', ' ']; slot = 0; lastEntry = null;
   live({ off: true });
 }
+
+// A hidden play screen cannot be an active booth turn. Discard that unfinished run and stop the
+// music; coming back always gives the next fan a fresh countdown instead of extra scoring time.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state === 'play') {
+    toAttract();
+    toast = { txt: 'Flight interrupted. ' + TAP + ' to start a fresh run.', t: 4 };
+  }
+});
 
 function endRun() {
   Sfx.stopMusic();
@@ -250,8 +266,8 @@ function submitEntry(name) {
 }
 
 // ----- update -----
-function update(dt) {
-  realT += dt; stateT += dt;
+function update(dt, elapsed = dt) {
+  realT += elapsed; stateT += elapsed;
   if (slow > 0) { slow -= dt; dt *= 0.35; }
   shake *= Math.pow(0.002, dt); flash = Math.max(0, flash - dt);
   for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy = p.vy * 0.92 + 380 * S * dt; p.life -= dt; }
@@ -272,7 +288,7 @@ function update(dt) {
 
 function updatePlay(dt) {
   const before = g.t;
-  g.t += dt;
+  g.t = (frameNow - g.startedAt) / 1000 - 2.4;
   if (realT - g.liveAt >= 0.2) { // the leaderboard screen follows the run as it happens
     g.liveAt = realT;
     live({ score: g.score, left: Math.max(0, RUN - Math.max(0, g.t)), run: RUN, phase: g.t < 0 ? -1 : Math.max(0, g.phase), combo: g.combo, mult: mult() });
@@ -444,13 +460,15 @@ function drawBoard(x, y, w, rows, title) {
 // Staff line on the booth title screen: which build this is and how the relay link is doing.
 function drawStaffLine() {
   let line = 'build ' + BUILD, color = 'rgba(255,255,255,0.45)';
+  line += '  /  ' + offlineState;
   if (Relay.expected) {
     line += Relay.on ? '  /  relay connected' : '  /  relay not answering';
     if (Relay.queued) line += '  /  ' + Relay.queued + ' waiting to upload';
     if (Relay.needsKey) { line += '  /  STATION KEY NEEDED'; color = C.gold; }
   }
+  if (Store.persistent === false || Relay.queuePersistent === false) { line += '  /  STORAGE UNAVAILABLE: keep this window open'; color = C.gold; }
   ctx.save(); ctx.globalAlpha = 0.9;
-  A.text(ctx, line, 12, H - 14, 12, color, 'left', null, '700');
+  A.text(ctx, line, 12, H - 14, A.fit(ctx, line, 12, W - 24, '700'), color, 'left', null, '700');
   ctx.restore();
 }
 
@@ -543,17 +561,18 @@ function drawEntry() {
 
 function drawResults() {
   const r = lastEntry, s = Math.max(0.6, S);
-  const wide = W > 820;
+  const wide = W > 820 || (H < 500 && W > H * 1.3);
+  const showBoard = wide && W >= 1000;
   const rank = Store.rankOf(r);
   A.nim(ctx, wide ? W * 0.14 : W * 0.5, wide ? H * 0.5 : H * 0.08, (wide ? 60 : 30) * s, realT, 'cheer');
-  const cx = wide ? W * 0.42 : W / 2;
-  const head = r.name + '  #' + rank + ' TODAY';
+  const cx = showBoard ? W * 0.42 : W / 2;
+  const head = r.name + (rank ? '  #' + rank + ' ON THIS BOARD' : '  SCORE REMOVED');
   A.text(ctx, head, cx, H * (wide ? 0.13 : 0.18), A.fit(ctx, head, 40 * s, W - 24), rank === 1 ? C.gold : C.white, 'center', C.pink);
   A.text(ctx, r.score.toLocaleString('en-US'), cx, H * (wide ? 0.25 : 0.28), 86 * s, C.gold, 'center', C.gold);
   A.text(ctx, R.titleFor(r.score).toUpperCase(), cx, H * (wide ? 0.25 : 0.28) + 58 * s, 24 * s, C.mint);
   const stats = [
     ['ACCURACY', r.acc + '%'], ['FLICK TIME', r.rt ? r.rt + ' ms' : '-'], ['FASTEST FLICK', r.bestRt ? r.bestRt + ' ms' : '-'],
-    ['BEST COMBO', String(r.combo)], ['CLOUDS POPPED', String(r.hits)], ['STORMS HIT', String(r.storms)]
+    ['BEST COMBO', String(r.combo)], ['TARGETS HIT', String(r.hits)], ['STORMS HIT', String(r.storms)]
   ];
   const per = wide ? 3 : 2, colW = wide ? Math.max(124, 150 * s) : 150, rowH = Math.max(52, 62 * s);
   const sy = H * (wide ? 0.43 : 0.42);
@@ -565,7 +584,10 @@ function drawResults() {
   });
   const by = wide ? Math.max(H * 0.68, sy + 2 * rowH + 6) : Math.max(H * 0.68, sy + 3 * rowH - 6);
   const bw = Math.min(320 * s, W - 40);
-  btn('FLY AGAIN', cx - bw / 2, by, bw, 62 * s, () => startCountdown(), true);
+  const savedHere = Store.persistent !== false;
+  const actionW = savedHere ? bw : (bw - 12 * s) / 2;
+  btn(BOOTH ? 'NEXT PILOT' : 'FLY AGAIN', cx - bw / 2, by, actionW, 62 * s, () => startCountdown(), true);
+  if (!savedHere) btn('SAVE CSV', cx + 6 * s, by, actionW, 62 * s, saveLocalScores);
   if (!BOOTH) {
     const half = (bw - 12 * s) / 2;
     btn('SHARE CARD', cx - bw / 2, by + 74 * s, half, 50 * s, () => shareCard());
@@ -575,8 +597,23 @@ function drawResults() {
     A.text(ctx, 'Next pilot in ' + left + 's', cx, by + 96 * s, 18 * s, C.sky);
   }
   const boardY = Math.max(H * 0.16, cornerShown() ? 82 : 0);
-  if (wide) drawBoard(W * 0.66, boardY, Math.min(320, W * 0.3), Math.max(3, Math.min(10, Math.floor((H * 0.94 - boardY - 36) / 32))), "TODAY'S TOP 10");
+  if (showBoard) drawBoard(W * 0.66, boardY, Math.min(320, W * 0.3), Math.max(3, Math.min(10, Math.floor((H * 0.94 - boardY - 36) / 32))), "TODAY'S TOP 10");
+  let saved = savedHere ? 'Saved on this browser.' : 'Score in this window only. Ask staff before closing.';
+  if (Relay.expected) {
+    if (Relay.confirmed && Relay.confirmed(r.id)) saved = 'Confirmed by the booth board.';
+    else if (Relay.needsKey) saved = 'Waiting for the booth board. Ask staff to check the station key.';
+    else saved = savedHere ? 'Saved on this station. Waiting for the booth board.' : 'Waiting for the booth board. Keep this window open.';
+  }
+  if (!rank) saved = 'This score is no longer on the board.';
+  A.text(ctx, saved, W / 2, H - 14, A.fit(ctx, saved, 12, W - 24, '700'), savedHere ? C.sky : C.gold, 'center', null, '700');
   cornerButtons();
+}
+
+function saveLocalScores() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([Store.csv(null)], { type: 'text/csv' }));
+  a.download = 'skyflick-recovery-' + today() + '.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 function copyChallenge() {
@@ -595,7 +632,8 @@ function shareCard() {
   A.comet(x, 880, 520, 48, realT, -1, 0.1);
   A.text(x, 'SKYFLICK', 540, 150, 130, C.white, 'center', C.pink);
   A.text(x, r.score.toLocaleString('en-US'), 540, 320, 150, C.gold, 'center', C.gold);
-  A.text(x, R.titleFor(r.score).toUpperCase() + '  /  #' + Store.rankOf(r) + ' TODAY', 540, 430, 40, C.mint);
+  const rank = Store.rankOf(r);
+  A.text(x, R.titleFor(r.score).toUpperCase() + (rank ? '  /  LOCAL #' + rank : ''), 540, 430, 40, C.mint);
   A.text(x, r.acc + '% ACCURACY   ' + (r.rt || '-') + ' MS FLICK   x' + r.combo + ' COMBO', 540, 900, 34, C.white);
   A.text(x, 'Think you can beat ' + r.name + '?', 540, 970, 30, C.sky);
   c.toBlob(b => {
@@ -731,7 +769,7 @@ function soakStep(rawMs) {
     }
     if (soak.plan === 'idle' || locked()) { soak.next = realT + 0.2; return; } // 'idle': wait for the booth's own reset
     soakHeap();
-    soakPress('FLY AGAIN'); soak.flights++; soak.plan = soakPlan();
+    soakPress(BOOTH ? 'NEXT PILOT' : 'FLY AGAIN'); soak.flights++; soak.plan = soakPlan();
     soak.before = (soakNewest() || {}).id; soak.next = realT + 0.3;
   }
 }
@@ -759,12 +797,11 @@ let last = performance.now();
 function frame(now) {
   if (CAPTURE) return;
   const rawMs = now - last; last = now;
-  let dt = rawMs / 1000;
-  if (!(dt > 0)) dt = 0.016;
-  dt = Math.min(dt, 0.05);
+  const elapsed = Math.max(0, rawMs / 1000);
+  const dt = Math.min(elapsed, 0.05); // cap animation steps, never the run or idle clocks
   frameNow = now;
   try {
-    update(dt);
+    update(dt, elapsed);
     if (SOAK) soakStep(rawMs);
     render();
   } catch (err) {
@@ -784,7 +821,28 @@ window.__skyflick = {
 
 if (!SOAK && !CAPTURE) Relay.detect();
 // Offline cache. Secure pages only (https, or localhost when the relay runs on the play machine).
-if ('serviceWorker' in navigator && window.isSecureContext && !SOAK && !CAPTURE) navigator.serviceWorker.register('sw.js?v=' + encodeURIComponent(BUILD)).catch(() => {});
+if ('serviceWorker' in navigator && window.isSecureContext && !SOAK && !CAPTURE) {
+  navigator.serviceWorker.register('sw.js?v=' + encodeURIComponent(BUILD), { type: 'module', updateViaCache: 'none' }).then(async reg => {
+    const status = async () => {
+      if (reg.waiting) { offlineState = 'update ready: close both windows online'; return; }
+      if (!reg.active || reg.active.state !== 'activated') { offlineState = 'offline cache loading'; return; }
+      try {
+        const result = await new Promise(resolve => {
+          const channel = new MessageChannel();
+          const done = data => { clearTimeout(timer); channel.port1.close(); resolve(data); };
+          const timer = setTimeout(() => done(null), 1500);
+          channel.port1.onmessage = event => done(event.data);
+          reg.active.postMessage({ type: 'skyflick-cache-status' }, [channel.port2]);
+        });
+        offlineState = result && result.build === BUILD && result.ready ? 'offline cache ready' : 'offline cache unavailable: reopen online';
+      } catch (e) { offlineState = 'offline cache unavailable'; }
+    };
+    reg.addEventListener('updatefound', () => { if (reg.installing) reg.installing.addEventListener('statechange', status); });
+    await navigator.serviceWorker.ready;
+    await status();
+  }).catch(() => { offlineState = 'offline cache unavailable'; });
+} else if (SOAK || CAPTURE) offlineState = 'test mode';
+else if (window.isSecureContext) offlineState = 'offline cache unavailable';
 
 // ----- capture mode: a scripted player for recorded footage, stepped one frame at a time -----
 // Scores it saves are named BOT unless ?name= says otherwise. Use real players' runs for anything
