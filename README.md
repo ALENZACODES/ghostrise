@@ -30,7 +30,7 @@ The picture and animation were rendered from build 2026.12.14-7 by `tools/make_m
 - Happy clouds and comets take priority if hit areas overlap. Storms have a smaller hit area and a short fade-in before they can be hit.
 - Enter up to three initials, then see your place, a flight report for the three phases and one tip for the next run.
 
-Mouse clicks and touch taps use the same controls. Initials can be tapped on the screen or typed; Enter saves. M changes sound outside booth mode. Staff use `?booth&mute` for a quiet booth.
+Mouse clicks and touch taps use the same controls. Initials can be tapped on the screen or typed; Enter saves. On the results, Enter or Space starts the next run and Escape returns to the title. M changes sound outside booth mode. Staff use `?booth&mute` for a quiet booth.
 
 **Timing:** the active run lasts 45 seconds after a 2.4-second countdown. The run clock uses elapsed time, separately from the comet's visual slow motion. Hiding the game tab or resizing its play field cancels an active run without saving it. The next start uses the new dimensions. Countdown, initials and results take additional time; 45 seconds is the play duration, not total station occupancy.
 
@@ -210,18 +210,22 @@ One of those tests is a booth day on a stepped clock. The bot that `tools/soak.p
 
 The relay uses plain Java tests: compile `server/src` and `server/test` with `javac`, then run `java -cp out/main:out/test dev.skyflick.relay.RelayTest` (the Relay Tests run configuration does the same). Add `--no-server` for checks that do not open a listening socket; that subset does not test HTTP or live network delivery. `tools/booth_checks.py` drives a real browser through the booth, race, climb, board and relay cases. `.github/workflows/tests.yml` is configured to run those suites on pushes and pull requests.
 
-Build 2026.12.14-8 fixes held-key handoffs, tie labels, the climb's change when a save removes older records, and the scope of staff counts and reports. Its regression cases cover those behaviours. It retains `sky-v2` and the unchanged Java relay. Results for build 2026.12.14-8 (Dec 14 2026):
+Build 2026.12.14-8 fixes held-key handoffs, tie labels, the climb's change when a save removes older records, and the scope of staff counts and reports. Its regression cases cover those behaviours. It retains `sky-v2` and the unchanged Java relay.
+
+Five tests were added after those results were recorded: taps during the countdown, the booth's sound controls, Escape on the results, the staff reset shortcut on a public board, and the staff button names in the booth guide. They change no game, page, style, worker or relay file, so the build label stays 2026.12.14-8. The relay suite and the browser checks were run again with them and gave the same counts; no game file changed, so the soak was not repeated and its row below still describes this checkout.
+
+Results for build 2026.12.14-8 (Dec 14 2026):
 
 | Build 2026.12.14-8 | Result |
 | --- | --- |
-| Node checks (`SKYFLICK_DAY_HOURS=8 node --test`, Node v24.22.3) | 197 passed, 0 failed. |
-| Booth day within that suite, eight simulated hours | 587 flights started, 519 saved scores, 67 walk-aways, 44 abandoned initials screens, 86 double-clicks on SAVE SCORE, 70 idle resets, 0 faults, median played turn 49 s. Drawing and sound were replaced by test doubles. |
+| Node checks (`SKYFLICK_DAY_HOURS=8 node --test`) | 202 passed, 0 failed on Node v24.22.3, with the five added tests. Before them, 197 passed at commit `f7132a6`. |
+| Booth day within that suite, eight simulated hours | 587 flights started, 519 saved scores, 67 walk-aways, 44 abandoned initials screens, 86 double-clicks on SAVE SCORE, 70 idle resets, 0 faults, median played turn 49 s, the same in both runs. Drawing and sound were replaced by test doubles. |
 | Java relay checks, full suite including HTTP and live events (`javac --release 21 -Xlint:all -Werror`) | 92 passed. The Java sources are unchanged since build 6. |
 | Browser booth checks (`tools/booth_checks.py` against a web server and a running relay, including the offline and relay checks) | 82 passed, 0 failed. |
 | Qodana Community for JVM | No new run. The Java sources are unchanged, so run 7 is the latest scan. |
 | Scripted 10-minute soak, booth mode, 1920x1080 window, 2,000 scores on this sky's board (so 2,000 ghosts in each race) | 14 flights started, 11 saved, 0 faults, 0 script errors, 49.8 average frames per second (median frame 17 ms, 95th percentile 33 ms, 5.2% of frames over 33 ms), heap after collection 1.3 to 3.4 MB. Headless Chrome with no GPU, so every frame was drawn in software at full HD. |
 
-[Complete build 8 Node output](docs/checks/2026-12-14-node-build8.txt) includes every test and the stepped-clock result.
+The complete Node output is kept for both runs, with every test and the stepped-clock result: [202 tests](docs/checks/2026-12-14-node-build8-202-tests.txt) and [the earlier 197](docs/checks/2026-12-14-node-build8.txt).
 
 Recorded results for build 2026.12.14-7, commit `1602bb7` (Dec 14 2026). That build changed JavaScript, the leaderboard page and its styles, with no Java source changes.
 

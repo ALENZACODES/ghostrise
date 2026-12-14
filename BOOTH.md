@@ -2,7 +2,7 @@
 
 A fan starts a 45-second run, enters initials and sees their score, their place and a short flight report. Each race uses today's retained runs on the same sky and course rules. Saved points contribute to the climb, one shared altitude drawn from those records. NEXT PILOT starts with empty initials; leaving the results alone returns the game to its title. A second window follows the local run and shows the chase and the climb to the line.
 
-This guide describes build **2026.12.14-8**, course rules `sky-v2`. The README lists which checks ran on which build. Its full browser and soak results are from build 7. Check the current build on the intended hardware before opening the station.
+This guide describes build **2026.12.14-8**, course rules `sky-v2`. The README lists which checks ran on which build. Its relay, browser and 10-minute soak results for build 8 come from automated runs on a cloud machine, not from booth hardware. Check the current build on the intended hardware before opening the station.
 
 ## Pick a setup
 
@@ -54,22 +54,23 @@ The big screen receives saved results from remote stations. Its moving NOW FLYIN
 
 - Add `&mute` to a booth link for silence. Fans cannot change sound in booth mode.
 - Read the title screen's build, sky, turn count, connection, queue and storage status when checking a station.
-- On `board.html?staff`, use **remove** on a row or **Remove latest** for a recent score outside the top ten. **CLEAR ALL SKIES TODAY** or Shift+R clears every sky and rules group for the date, including scores outside the displayed course. Read the confirmation. A relay setup asks for the staff key.
-- Use **Export CSV** on the staff screen, or press E on a board, to export all retained scores for the date, including other courses and older records. The sky and rules columns identify tagged scores; legacy rows have blank values. Export periodically and keep the relay's data file.
-- Use **Export turns** for the local play window's log. A row is written when a turn hands over or returns to the title. The staff counts cover completed turns for today across all skies and rules in that browser profile. The six numbers show turns logged, the median played turn, logged turns started in the last 60 minutes, an estimated hourly pace, handoffs straight to the next run and turns released without a score. A turn still in play or on its results screen is not logged yet.
-- Use **Export day report** at the end of a session for one text file. Its station section covers those completed local turns across all courses. Its score and climb section covers only the selected day, sky and rules, including records synchronized from other stations. Repeated initials can belong to different people or devices. With several stations, export from each station's own browser for its turn log; do not add their synchronized score totals together, because they can contain the same flights.
+- On `board.html?staff`, use **remove** on a row or **REMOVE LATEST** for a recent score outside the top ten. **CLEAR ALL SKIES TODAY** or Shift+R clears every sky and rules group for the date, including scores outside the displayed course. Read the confirmation. Shift+R works on the staff screen only; the public board ignores it. A relay setup asks for the staff key.
+- Use **EXPORT ALL SKIES CSV** on the staff screen, or press E on a board, to export all retained scores for the date, including other courses and older records. The sky and rules columns identify tagged scores; legacy rows have blank values. Export periodically and keep the relay's data file.
+- Use **EXPORT TURNS** for the local play window's log. A row is written when a turn hands over or returns to the title. The staff counts cover completed turns for today across all skies and rules in that browser profile. The six numbers show turns logged, the median played turn, logged turns started in the last 60 minutes, an estimated hourly pace, handoffs straight to the next run and turns released without a score. A turn still in play or on its results screen is not logged yet.
+- Use **EXPORT DAY REPORT** at the end of a session for one text file. Its station section covers those completed local turns across all courses. Its score and climb section covers only the selected day, sky and rules, including records synchronized from other stations. Repeated initials can belong to different people or devices. With several stations, export from each station's own browser for its turn log; do not add their synchronized score totals together, because they can contain the same flights.
 - Keep the game visible and its play field stable. Hiding it or changing the play-field size during play cancels that run without saving.
 
 A fan who saves the same initials again sees one more line on the results: the change in points and in flick time since the last retained flight under those initials. Two fans with the same initials will see each other's flights there. With a relay those flights may also come from different stations. The game records neither identity nor the device, so use the station setup and observations when interpreting a comparison.
 
 | What a fan does | What happens | Turn log outcome |
 | --- | --- | --- |
-| Starts, then never clicks | Returns to the title after eight seconds of play without saving | untouched |
+| Starts, then never clicks | Returns to the title after eight seconds of play without saving. Taps during the countdown do not count as play | untouched |
 | Clicks but pops nothing, then stops | Ends after ten seconds without input and saves nothing | no-hits |
 | Stops clicking during a run | Ends after ten seconds without input | saved or unnamed |
 | Leaves the initials screen | Saves as `???` after 30 idle seconds and returns to the title | unnamed |
 | Leaves the results screen | Returns to the title after 20 idle seconds | saved |
 | Presses NEXT PILOT | Starts another turn with empty initials | saved, next turn from results |
+| Presses Escape on the results | Returns to the title at once with nothing left on screen | saved |
 | Double-clicks SAVE SCORE | Still sees the result | saved |
 | Holds Enter while saving | Saves once; repeated key events do not start the next turn | saved |
 | Confirms a save with blank or filtered initials | Saves the flight as `???` | saved |
