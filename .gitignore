@@ -1,6 +1,10 @@
 out/
+dist/
 .idea/workspace.xml
 .idea/shelf/
 .idea/usage.statistics.xml
 server/*.jsonl
+server/*.tmp
 *.class
+__pycache__/
+_not-in-repo/

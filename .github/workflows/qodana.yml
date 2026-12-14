@@ -1,0 +1,42 @@
+name: Qodana
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  qodana:
+    name: Qodana Community for JVM
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+      security-events: write
+    env:
+      # Qodana needs a project token from qodana.cloud. Clones and forks without one skip the scan
+      # instead of failing; the local run and its results are in docs/qodana/README.md.
+      QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
+    steps:
+      - name: No Qodana token, skipping the scan
+        if: env.QODANA_TOKEN == ''
+        run: echo "::notice title=Qodana skipped::QODANA_TOKEN is not set for this repository, so the scan did not run. See docs/qodana/README.md for the local run."
+
+      - uses: actions/checkout@v4
+        if: env.QODANA_TOKEN != ''
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      # Linter, profile, extra inspections and the quality gate all come from qodana.yaml.
+      - name: Qodana scan
+        if: env.QODANA_TOKEN != ''
+        uses: JetBrains/qodana-action@v2026.3.2
+        with:
+          upload-result: true
+      - name: List the findings under Security > Code scanning
+        if: always() && env.QODANA_TOKEN != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ runner.temp }}/qodana/results/qodana.sarif.json

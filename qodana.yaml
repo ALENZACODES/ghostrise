@@ -1,12 +1,31 @@
 # Qodana Community for JVM (free JetBrains static analysis, built on IntelliJ IDEA inspections).
 # Run: qodana scan --linter qodana-jvm-community --within-docker=false
+# The same scan runs on every push: .github/workflows/qodana.yml
 version: "1.0"
 linter: qodana-jvm-community
 projectJDK: "21"
 profile:
   name: qodana.recommended
+# On top of the recommended set, the checks that the project's own IntelliJ IDEA profile turns on
+# (.idea/inspectionProfiles/Booth.xml). A booth relay is threads, sockets and one file, so these are
+# the ones that matter here: resources left open, swallowed errors, unsafe locking.
+include:
+  - name: AutoCloseableResource
+  - name: IOResource
+  - name: EmptyCatchBlock
+  - name: SynchronizeOnNonFinalField
+  - name: FieldAccessedSynchronizedAndUnsynchronized
+  - name: NonAtomicOperationOnVolatileField
+  - name: UnusedReturnValue
+  - name: SizeReplaceableByIsEmpty
+  - name: StringConcatenationInLoops
+# Quality gate: one problem of any severity fails the run.
+failureConditions:
+  severityThresholds:
+    any: 0
 exclude:
   - name: All
     paths:
       - media
       - out
+      - dist
