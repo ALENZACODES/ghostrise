@@ -198,6 +198,7 @@ public final class Relay {
             try {
                 q = query(ex);
                 ScoreBook.checkDay(q.getOrDefault("day", LocalDate.now().toString()));
+                Score.checkContext(q.get("sky"), q.get("rules"));
             } catch (IllegalArgumentException bad) {
                 send(ex, 400, "{\"ok\":false,\"error\":\"bad query\"}");
                 return;
@@ -206,7 +207,7 @@ public final class Relay {
             switch (ex.getRequestMethod()) {
                 case "GET" -> {
                     int limit = Math.max(1, Math.min(2000, parseInt(q.get("limit"), 50)));
-                    ScoreBook.Snapshot snapshot = book.snapshot(day, limit);
+                    ScoreBook.Snapshot snapshot = book.snapshot(day, limit, q.get("sky"), q.get("rules"));
                     ex.getResponseHeaders().set("X-Scores-Complete", Boolean.toString(snapshot.complete()));
                     ex.getResponseHeaders().set("X-Score-Count", Integer.toString(snapshot.count()));
                     if (snapshot.clearedAt() > 0) {
@@ -218,6 +219,10 @@ public final class Relay {
                 case "DELETE" -> {
                     if (staffKey.isEmpty() || !same(staffKey, ex.getRequestHeaders().getFirst("X-Staff-Key"))) {
                         send(ex, 403, "{\"ok\":false,\"error\":\"staff key required\"}");
+                        return;
+                    }
+                    if (q.containsKey("sky") || q.containsKey("rules")) {
+                        send(ex, 400, "{\"ok\":false,\"error\":\"sky filters are read only; a day reset clears every sky\"}");
                         return;
                     }
                     String id = q.get("id");
@@ -449,3 +454,4 @@ public final class Relay {
         private static final long serialVersionUID = 1L;
     }
 }
+

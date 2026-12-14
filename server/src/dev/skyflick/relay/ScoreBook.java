@@ -171,9 +171,14 @@ public final class ScoreBook implements AutoCloseable {
     }
 
     public synchronized List<Score> day(String day) {
+        return day(day, null, null);
+    }
+
+    public synchronized List<Score> day(String day, String sky, String rules) {
+        Score.checkContext(sky, rules);
         List<Score> out = new ArrayList<>();
         for (Score s : byId.values()) {
-            if (s.day().equals(day)) {
+            if (s.day().equals(day) && s.matches(sky, rules)) {
                 out.add(s);
             }
         }
@@ -188,7 +193,12 @@ public final class ScoreBook implements AutoCloseable {
 
     public synchronized int rankOf(Score s) {
         Score stored = byId.get(s.id());
-        return stored == null ? 0 : day(stored.day()).indexOf(stored) + 1;
+        if (stored == null) {
+            return 0;
+        }
+        List<Score> sameSky = day(stored.day()).stream()
+                .filter(entry -> entry.sky().equals(stored.sky()) && entry.rules().equals(stored.rules())).toList();
+        return sameSky.indexOf(stored) + 1;
     }
 
     public synchronized int size() {
@@ -234,7 +244,12 @@ public final class ScoreBook implements AutoCloseable {
 
     /** One consistent view, including deletion history when the ranked list has to be truncated. */
     public synchronized Snapshot snapshot(String day, int limit) {
-        List<Score> all = day(day);
+        return snapshot(day, limit, null, null);
+    }
+
+    /** Context filtering happens before the limit, so another sky cannot crowd this one out. */
+    public synchronized Snapshot snapshot(String day, int limit, String sky, String rules) {
+        List<Score> all = day(day, sky, rules);
         List<String> removed = removedIds.entrySet().stream().filter(e -> e.getValue().equals(day)).map(Map.Entry::getKey).toList();
         int end = Math.max(0, Math.min(limit, all.size()));
         return new Snapshot(List.copyOf(all.subList(0, end)), removed, clearedAt(day), all.size(), end == all.size());
@@ -266,3 +281,4 @@ public final class ScoreBook implements AutoCloseable {
         }
     }
 }
+

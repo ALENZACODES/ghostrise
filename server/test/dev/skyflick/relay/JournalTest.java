@@ -19,11 +19,35 @@ final class JournalTest {
     }
 
     static void run(Path dir) throws Exception {
+        runFiles(dir);
+        snapshotAndRestart(dir);
+        failedHttpWrite(dir);
+    }
+
+    /** File-only checks for environments where opening a listening socket is not appropriate. */
+    static void runFiles(Path dir) throws Exception {
         failedWrites(dir);
         uncertainRollback(dir);
         deletionHistory(dir);
-        snapshotAndRestart(dir);
-        failedHttpWrite(dir);
+        contextPersistence(dir);
+    }
+
+    private static void contextPersistence(Path dir) throws Exception {
+        Path file = dir.resolve("journal-context.jsonl");
+        Score contextual = RelayTest.contextualScore("savedsky", 1234, "BOOTH-A", "sky-v2", RelayTest.pace(1234));
+        Score legacy = score("oldsky1", 2);
+        try (ScoreBook book = new ScoreBook(file)) {
+            book.add(contextual);
+            book.add(legacy);
+        }
+        try (ScoreBook book = new ScoreBook(file)) {
+            ScoreBook.Snapshot scoped = book.snapshot(DAY, 2000, "BOOTH-A", "sky-v2");
+            RelayTest.check("journal restart keeps the recorded pace and original context exactly",
+                    scoped.count() == 1 && scoped.scores().getFirst().equals(contextual));
+            RelayTest.check("journal restart preserves an unlabelled legacy score outside the scoped board",
+                    book.day(DAY).size() == 2 && book.day(DAY).stream()
+                            .filter(s -> s.id().equals(legacy.id())).allMatch(s -> s.sky().isEmpty() && s.rules().isEmpty()));
+        }
     }
 
     private static Score score(String id, long ts) {
@@ -263,3 +287,4 @@ final class JournalTest {
         }
     }
 }
+

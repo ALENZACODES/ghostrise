@@ -45,13 +45,20 @@ public final class RelayTest {
 
         jsonRoundTrip();
         validation();
+        contextsAndPace();
         names();
         ranking();
+        contextualRanking();
         persistence(dir);
-        JournalTest.run(dir);
-        http(dir);
-        stationKey(dir);
-        screensAndShutdown(dir);
+        if (List.of(args).contains("--no-server")) {
+            JournalTest.runFiles(dir);
+        } else {
+            JournalTest.run(dir);
+            http(dir);
+            contextHttp(dir);
+            stationKey(dir);
+            screensAndShutdown(dir);
+        }
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) {
             System.exit(1);
@@ -86,6 +93,18 @@ public final class RelayTest {
 
     static Score score(String id, String name, int score, long ts) {
         return Score.fromMap(Json.parseObject(entry(id, name, score, ts)));
+    }
+
+    static Score contextualScore(String id, int value, String sky, String rules, String pace) {
+        Map<String, Object> fields = Json.parseObject(entry(id, "TST", value, 1));
+        fields.put("sky", sky);
+        fields.put("rules", rules);
+        fields.put("pace", pace);
+        return Score.fromMap(fields);
+    }
+
+    static String pace(int score) {
+        return "0.".repeat(14) + Integer.toString(score, 36);
     }
 
     static void jsonRoundTrip() {
@@ -130,6 +149,49 @@ public final class RelayTest {
         check("nothing usable becomes ???", Names.clean("").equals("???") && Names.clean("?!").equals("???") && Names.clean(null).equals("???"));
     }
 
+    static void contextsAndPace() {
+        String recorded = "jg.".repeat(13) + "b4.dw"; // 700, then 400 and 500 after a storm
+        Score contextual = contextualScore("sky001", 500, "BOOTH-A", "sky-v2", recorded);
+        Score roundTrip = Score.fromMap(Json.parseObject(contextual.toJson()));
+        check("a score round trip keeps its sky, rules and all fifteen pace samples",
+                contextual.equals(roundTrip) && contextual.sky().equals("BOOTH-A")
+                        && contextual.rules().equals("sky-v2") && contextual.pace().equals(recorded));
+        Score legacy = score("old001", "OLD", 500, 1);
+        check("legacy records keep no invented sky, rules or recorded pace",
+                legacy.sky().isEmpty() && legacy.rules().isEmpty() && legacy.pace().isEmpty()
+                        && !legacy.toMap().containsKey("sky") && !legacy.toMap().containsKey("rules"));
+        String[] badPaces = {"", "nope", pace(499), "0.".repeat(13) + "dw", "0.".repeat(15) + "dw",
+                Integer.toString(1_000_001, 36) + "." + "0.".repeat(13) + "dw"};
+        int discarded = 0;
+        for (String bad : badPaces) {
+            Score cleaned = contextualScore("badpace", 500, "BOOTH-A", "sky-v2", bad);
+            if (cleaned.score() == 500 && cleaned.pace().isEmpty() && !cleaned.toMap().containsKey("pace")) {
+                discarded++;
+            }
+        }
+        check("bad optional pace is discarded without losing a valid score (" + discarded + "/" + badPaces.length + ")",
+                discarded == badPaces.length);
+        Map<String, Object> wrongType = Json.parseObject(entry("pacebool", "TST", 500, 1));
+        wrongType.put("pace", true);
+        check("non-text pace is ignored by the flat score parser", Score.fromMap(wrongType).pace().isEmpty());
+        List<Map<String, Object>> invalid = List.of(
+                Map.of("sky", "BOOTH-A"), Map.of("rules", "sky-v2"),
+                Map.of("sky", "", "rules", "sky-v2"), Map.of("sky", "BOOTH-A", "rules", ""),
+                Map.of("sky", "=SUM(1,2)", "rules", "sky-v2"), Map.of("sky", "BOOTH-A", "rules", 2.0));
+        int rejected = 0;
+        for (Map<String, Object> fields : invalid) {
+            Map<String, Object> candidate = Json.parseObject(entry("badsky1", "TST", 500, 1));
+            candidate.putAll(fields);
+            try {
+                Score.fromMap(candidate);
+            } catch (IllegalArgumentException expected) {
+                rejected++;
+            }
+        }
+        check("partial and malformed context is rejected, not relabelled (" + rejected + "/" + invalid.size() + ")",
+                rejected == invalid.size());
+    }
+
     static void ranking() throws Exception {
         try (ScoreBook b = new ScoreBook(null)) {
             b.add(score("aaaa1", "AAA", 500, 1));
@@ -147,6 +209,45 @@ public final class RelayTest {
             b.add(score("tie01", "ONE", 1000, 4));
             check("score and time ties use the same id order at every station",
                     b.top(DAY, 2).stream().map(Score::id).toList().equals(List.of("tie01", "tie02")));
+        }
+    }
+
+    static void contextualRanking() throws Exception {
+        try (ScoreBook book = new ScoreBook(null)) {
+            Score first = contextualScore("group01", 100, "BOOTH-A", "sky-v2", pace(100));
+            Score second = contextualScore("group02", 200, "BOOTH-A", "sky-v2", pace(200));
+            Score otherSky = contextualScore("group03", 9000, "BOOTH-B", "sky-v2", pace(9000));
+            Score otherRules = contextualScore("group04", 8000, "BOOTH-A", "sky-v1", pace(8000));
+            Score legacy = score("group05", "OLD", 10000, 1);
+            for (Score entry : List.of(first, second, otherSky, otherRules, legacy)) {
+                book.add(entry);
+            }
+            check("result ranks compare only the same sky and rules, with legacy ranked separately",
+                    book.rankOf(first) == 2 && book.rankOf(second) == 1 && book.rankOf(otherSky) == 1
+                            && book.rankOf(otherRules) == 1 && book.rankOf(legacy) == 1);
+            check("a duplicate with a different context retains the original score's rank",
+                    !book.add(contextualScore("group01", 99999, "BOOTH-B", "sky-v1", pace(99999)))
+                            && book.rankOf(contextualScore("group01", 99999, "BOOTH-B", "sky-v1", pace(99999))) == 2);
+            ScoreBook.Snapshot bounded = book.snapshot(DAY, 1, "BOOTH-A", "sky-v2");
+            check("snapshot filtering precedes its limit and count describes the selected sky",
+                    bounded.count() == 2 && !bounded.complete() && bounded.scores().size() == 1
+                            && bounded.scores().getFirst().id().equals(second.id()));
+            ScoreBook.Snapshot complete = book.snapshot(DAY, 2000, "BOOTH-A", "sky-v2");
+            check("a complete scoped snapshot preserves pace and excludes legacy and other rules",
+                    complete.count() == 2 && complete.complete()
+                            && complete.scores().stream().allMatch(s -> s.sky().equals("BOOTH-A")
+                            && s.rules().equals("sky-v2") && !s.pace().isEmpty()));
+            check("the unfiltered archive still includes all five records", book.snapshot(DAY, 2000).count() == 5);
+            boolean rejected = false;
+            try {
+                book.snapshot(DAY, 2000, "BOOTH-A", null);
+            } catch (IllegalArgumentException expected) {
+                rejected = true;
+            }
+            check("an incomplete snapshot filter is refused", rejected);
+            book.remove(otherSky.id());
+            check("all-day removal history still travels with a scoped snapshot",
+                    book.snapshot(DAY, 2000, "BOOTH-A", "sky-v2").removed().contains(otherSky.id()));
         }
     }
 
@@ -306,6 +407,47 @@ public final class RelayTest {
         }
     }
 
+    static void contextHttp(Path dir) throws Exception {
+        ScoreBook book = new ScoreBook(null);
+        Relay relay = new Relay(book, dir, "staff123");
+        relay.start(0);
+        String base = "http://127.0.0.1:" + relay.port();
+        HttpClient client = HttpClient.newHttpClient();
+        try {
+            Stream screen = new Stream(client, base);
+            check("context test screen connects", waitFor(() -> relay.screens() == 1, 2000));
+            Score first = contextualScore("netctx1", 500, "BOOTH-A", "sky-v2", pace(500));
+            Score second = contextualScore("netctx2", 9000, "BOOTH-B", "sky-v2", pace(9000));
+            HttpResponse<String> accepted = send(client, post(base, first.toJson()));
+            HttpResponse<String> other = send(client, post(base, second.toJson()));
+            check("HTTP result ranks stay local to each sky", accepted.statusCode() == 201 && other.statusCode() == 201
+                    && accepted.body().contains("\"rank\":1") && other.body().contains("\"rank\":1"));
+            check("live score events carry the recorded ghost and its context",
+                    screen.saw("score", "\"pace\":\"" + first.pace() + "\"", 3000)
+                            && screen.saw("score", "\"rules\":\"sky-v2\"", 3000));
+            String query = base + "/api/scores?day=" + DAY + "&sync=1&sky=BOOTH-A&rules=sky-v2";
+            HttpResponse<String> scoped = send(client, HttpRequest.newBuilder(URI.create(query)));
+            check("filtered HTTP snapshots contain only that sky with complete metadata and pace",
+                    scoped.statusCode() == 200 && scoped.body().contains("\"id\":\"netctx1\"")
+                            && !scoped.body().contains("netctx2") && scoped.body().contains("\"pace\":\"" + first.pace() + "\"")
+                            && scoped.body().contains("\"count\":1") && scoped.body().contains("\"complete\":true"));
+            check("a snapshot with one missing context field is rejected",
+                    status(client, base + "/api/scores?day=" + DAY + "&sky=BOOTH-A") == 400
+                            && status(client, base + "/api/scores?day=" + DAY + "&rules=sky-v2") == 400);
+            check("a filtered deletion cannot silently clear all skies",
+                    send(client, HttpRequest.newBuilder(URI.create(query)).header("X-Staff-Key", "staff123").DELETE()).statusCode() == 400
+                            && book.size() == 2);
+            HttpResponse<String> reset = send(client, HttpRequest.newBuilder(URI.create(base + "/api/scores?day=" + DAY))
+                    .header("X-Staff-Key", "staff123").DELETE());
+            check("an explicit day reset still clears every sky", reset.statusCode() == 200 && book.size() == 0);
+        } finally {
+            relay.stop();
+            client.shutdownNow();
+            client.close();
+            book.close();
+        }
+    }
+
     static void stationKey(Path dir) throws Exception {
         ScoreBook book = new ScoreBook(null);
         Relay relay = new Relay(book, dir, "staff123", "stn-7");
@@ -349,3 +491,4 @@ public final class RelayTest {
         }
     }
 }
+
