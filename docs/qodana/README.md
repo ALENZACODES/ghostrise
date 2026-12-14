@@ -1,5 +1,7 @@
 # Qodana runs on the booth relay
 
+Run history of Qodana Community for JVM on the Java booth relay, from the first scan to the current build (2026.12.14-4).
+
 Tool: Qodana Community for JVM (linter `qodana-jvm-community`, Qodana for JVM 2026.3.1 RC, build QDJVM-263.8789), free Community plan, run natively with the qodana CLI 2026.3.3. Config: [qodana.yaml](../../qodana.yaml).
 
 Command:
@@ -40,8 +42,14 @@ The relay has grown since run 2 (station and staff keys, removing one score, for
 | --- | --- | --- | --- |
 | IgnoreResultOfCall | server/src/dev/skyflick/relay/ScoreBook.java | 75 | Result of 'FileChannel.write()' is ignored |
 
-The loop around the write already handled partial writes, so no score could be lost, but nothing checked that every byte of the line reached the file. `ScoreBook.write()` now adds up the bytes written and throws if the total does not match, so a short write shows up as a failed save instead of a silent half line.
+The loop already continued while the buffer had bytes remaining, so ordinary partial writes were retried. The baseline fix also added up the returned byte counts and compared the total with the original length. That addressed the inspection finding, but the counter was not an independent durability check: a completed buffer already accounts for those bytes. It did not establish recovery from a failed append, a write that makes no progress, or a failed staff-removal save.
 
 ## Run 4 (same day, after the fix): 0 problems, quality gate passed
 
-Same command and settings, Qodana for JVM 2026.3.1 RC (build QDJVM-263.8789), qodana CLI 2026.3.3. The 45 relay tests still pass.
+Recorded with the same command and settings, Qodana for JVM 2026.3.1 RC (build QDJVM-263.8789), qodana CLI 2026.3.3. The baseline record also reports 45 passing relay checks.
+
+## Run 5 (Dec 14 2026, build 2026.12.14-4): 0 problems, quality gate passed
+
+Build 2026.12.14-4 rewrote the persistence and synchronization paths (an event log with removal and clear-day records, a separate journal, and a test class for it), so the run 4 result no longer covered the relay. Run 5 scanned the new code with the same strict settings: the recommended profile plus the nine inspections from the project's Booth profile, and a fail threshold of zero. It reported 0 problems. Same tools: Qodana for JVM 2026.3.1 RC (build QDJVM-263.8789), qodana CLI 2026.3.3, run locally with `--within-docker=false`.
+
+The GitHub workflow still skips the scan with a notice because the repository has no Qodana Cloud token, so every result on this page is from a local run.

@@ -1,77 +1,74 @@
 # SKYFLICK at your booth
 
-One page for the person who sets the booth up. No programming needed.
-
-A fan taps the screen, plays for 45 seconds, enters three initials and sees their rank. The game then resets itself for the next fan. A second screen shows today's top 10 and follows the run in progress.
+A fan starts a 45-second run, enters initials and sees their score. NEXT PILOT starts with empty initials; leaving the results alone returns the game to its title. A second window can follow the local run.
 
 ## Pick a setup
 
-| | Setup A: one PC, two screens | Setup B: several stations, one big screen |
+| | One PC, two monitors | Several stations, one big screen |
 | --- | --- | --- |
-| You need | One PC with Chrome or Edge and a second monitor or TV | One laptop with Java 21 on the booth network, plus the play stations and a TV with a browser |
-| Network | None once the game has loaded | Local network only. No internet |
-| Scores are kept | In the browser on that PC | In one file on the laptop |
+| Equipment | PC with Chrome or Edge and a second monitor | Laptop with Java 21, play stations and a browser on the big screen |
+| Connection | None after offline preparation and a successful reload check | A local booth network and the relay laptop; internet is not required |
+| Scores | Browser storage on the PC | Local queues on stations and a score log on the relay laptop |
+| Live display | Current local run and finished scores | Finished scores from every connected station |
 
-## Setup A: one PC, two screens
+Use one play window per browser profile. Use matching screens and input devices for a score competition. A phone and a mouse station give different playing conditions.
 
-1. While the PC is online, open `https://alenza.dev/skyflick/?booth` once. From then on it starts with no internet.
-2. Leave that window on the play screen. The first tap makes it full screen.
-3. Open `https://alenza.dev/skyflick/board.html` in a second window of the same browser, drag it to the TV and press F11.
+## One PC, two monitors
 
-Use a normal browser window, not a private or guest one, and do not clear the browser's data during the event: the scores live there.
+1. While online, open `https://alenza.dev/skyflick/?booth` in a normal browser profile.
+2. Open `https://alenza.dev/skyflick/board.html` in a second window of that same profile and move it to the other monitor. Use F11 for the board.
+3. Wait for offline preparation. Check the build on the booth title screen and check for storage warnings.
+4. Disconnect the internet and reload both windows. Play a turn, save it and confirm that it appears on the board. Restore the connection only if needed to finish preparation.
 
-No internet at the venue at all, not even once? Use the booth kit on the same PC (Setup B, step 1) and open `http://localhost:8090/?booth` and `http://localhost:8090/board.html`.
+Keep both windows open during the event. Avoid private or guest profiles, and do not clear browser data. The first click or tap requests fullscreen for the game when the browser permits it.
 
-## Setup B: several stations, one big screen
+For a newer build, update between sessions while online: close every game and board window, reopen them, check the build and repeat step 4. An active session keeps its current cached build.
 
-1. On the laptop: install Java 21 (free, https://adoptium.net), unzip `skyflick-booth.zip` and double-click `start-booth` (`.bat` on Windows, `.command` on macOS, `.sh` on Linux). A window opens and lists the links to use.
-2. On each play station, open the **Play stations** link.
-3. On the TV, open the **Big screen** link and press F11.
-4. On your own phone or laptop, open the **Staff screen** link.
+No internet even during preparation? Use the booth kit on this PC and open the localhost links printed by its launcher.
 
-Keep the laptop on and its window open all day. A station that is already running keeps working if the laptop drops off the network: it saves scores locally and sends them when the laptop is back. A station that is restarted while the laptop is off cannot load the game.
+## Several stations
 
-Two optional keys, set by editing two lines in the start file:
+1. Prepare the `skyflick-booth.zip` kit using the README instructions. Back up any existing relay score file before using this version. On the relay laptop, install Java 21, unzip the kit and open `start-booth.bat` on Windows, `start-booth.command` on macOS or `start-booth.sh` on Linux.
+2. Open the printed **Play stations** link on each station, **Big screen** on the TV and **Staff screen** on the staff device.
+3. Test a saved score from each station. Keep the laptop awake and leave its launcher window open.
 
-- `SKYFLICK_STATION_KEY`: only stations opened with the link the relay prints can put scores on the board. Use it on any network that fans can also join.
-- `SKYFLICK_STAFF_KEY`: lets the staff screen remove a score or clear the day on every screen at once.
+Use the booth's own network. The launchers have two optional settings: `SKYFLICK_STATION_KEY` restricts who can post scores, and `SKYFLICK_STAFF_KEY` enables staff removals and resets. Set both before opening the links. Keep the station link with its key for staff setup.
 
-## Kiosk tips
+Stations can play through a relay outage once loaded. They retry queued scores when the relay returns. A remote station cannot load or reload the game while the relay laptop is unreachable. Synchronize the booth machines' clocks before play; day boundaries and clear-day cutoffs use those clocks.
 
-- Start a station locked to the game: `chrome --kiosk --app="http://LAPTOP:8090/?booth"` (Edge: `msedge --kiosk "http://LAPTOP:8090/?booth" --edge-kiosk-type=fullscreen`).
-- Loud hall, or a booth that must stay quiet: add `&mute` to the station link. Fans cannot change the sound in booth mode.
-- The small line at the bottom left of the title screen shows the build and, with a relay, whether the station is connected and how many scores are waiting to upload.
+The big screen receives saved results from remote stations. Its moving NOW FLYING row is for a game in the same browser profile as that board.
 
-## What fans do, and what the game does about it
+## During the event
 
-| A fan | The game |
+- Add `&mute` to a booth link for silence. Fans cannot change sound in booth mode.
+- Read the title screen's build, connection, queue and storage status when checking a station.
+- On `board.html?staff`, use **remove** on a row or **Remove latest** for a recent score outside the top ten. **Clear today** or Shift+R clears today. A relay setup asks for the staff key.
+- Use **Export CSV** on the staff screen, or press E on a board, to export the scores currently held there. Export periodically and keep the relay's data file.
+- Keep the game visible. Switching away or minimizing it cancels an unfinished run without saving.
+
+| What a fan does | What happens |
 | --- | --- |
-| Taps the screen and walks away | Returns to the title after 8 seconds. Nothing is saved |
-| Stops playing mid-run | Ends the run after 10 seconds without a tap |
-| Plays, then leaves without initials | Saves the score as `???` after 30 seconds and resets |
-| Stays on the results screen | Returns to the title after 20 seconds |
-| Double-taps SAVE SCORE | Still sees their result |
-| Types a rude three-letter word | It goes on the board as `???` |
-
-The next fan always starts with empty initials.
-
-## During the day
-
-- **A name the filter missed:** open the staff screen (`board.html?staff`) and press **remove** on that row.
-- **Clear today's board:** on the staff screen, press Shift+R.
-- **Save today's scores:** on any leaderboard screen, press E. A CSV file downloads.
+| Starts, then never clicks | Returns to the title after eight seconds of play without saving |
+| Stops clicking during a run | Ends after ten seconds without input |
+| Leaves the initials screen | Saves as `???` after 30 idle seconds and returns to the title |
+| Leaves the results screen | Returns to the title after 20 idle seconds |
+| Presses NEXT PILOT | Starts another turn with empty initials |
+| Double-clicks SAVE SCORE | Still sees the result |
 
 ## If something goes wrong
 
 | What you see | What to do |
 | --- | --- |
-| The title screen says `relay not answering` | Check that the laptop is on, awake and on the same network. Stations reconnect by themselves within 10 seconds |
-| The title screen says `STATION KEY NEEDED` | Open the station with the **Play stations** link from the relay window again. No scores are lost |
-| The big screen is empty after a restart (Setup A) | The browser's data was cleared or a private window was used. Scores from before cannot be brought back |
-| The power went out (Setup B) | Start the relay again. Every score it had confirmed is still in `skyflick-scores.jsonl` |
-| A station is frozen or shows an error page | Reload it (F5). Its saved scores are not affected |
-| The relay window shows `UnsupportedClassVersionError` | The laptop has an older Java. Install Java 21 and start again |
+| Relay not answering or scores waiting | Check the relay laptop and local network. Leave stations open while they retry. |
+| Station key needed | Reopen the printed Play stations link. Keep queued scores in that browser until they are accepted. |
+| Storage warning | Keep the tab open and use the CSV export on its game results. The browser may be keeping scores only in that window; closing or reloading can lose them. Resolve the browser storage problem before normal booth use. |
+| Old scores reappear after a staff change | Check that the board has reconnected to the correct relay and data file. Allow synchronization to finish. |
+| Empty board after restart | Check the browser profile or relay data-file path. Clearing browser data removes the local copy. |
+| Relay laptop lost power | Restart it with the same data file. Check its loaded-score count and a known result before reopening play. |
+| UnsupportedClassVersionError | The launcher found an older Java. Install Java 21 and start again. |
 
-## Privacy
+## What is stored
 
-No accounts, no sign-up and no personal data: three initials and a score. Nothing leaves the booth machines.
+The game asks for initials and records game statistics, a score ID and a timestamp. It has no account or email form. Browser scores stay in that browser unless a booth relay or an export is used. Give people the option to leave initials blank.
+
+The browser retains at most 2,000 leaderboard records, including today's best ten. CSV exports cover retained records. The relay log preserves scores and staff changes for recovery; clearing the board does not erase that history. Keep the complete file and choose how long to retain it and exports after the event. Older relay versions cannot interpret this version's removal records, so keep the backup when changing versions.
