@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Booth Relay" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="dev.skyflick.relay.Relay" />
+    <module name="skyflick" />
+    <option name="PROGRAM_PARAMETERS" value="--port 8090 --web $PROJECT_DIR$ --data $PROJECT_DIR$/server/skyflick-scores.jsonl" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/server" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

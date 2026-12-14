@@ -1,0 +1,79 @@
+package dev.skyflick.relay;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * One finished flight. Values are checked on the way in so a broken or hostile
+ * client cannot push nonsense onto the booth screen.
+ */
+public record Score(String id, String day, String name, long ts, int score, int acc, int rt, int bestRt, int combo,
+                    int storms) {
+
+    private static final Pattern ID = Pattern.compile("[a-z0-9]{4,24}");
+    private static final Pattern DAY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+    private static final Pattern NAME = Pattern.compile("[A-Z0-9?]{1,3}");
+    static final int MAX_SCORE = 1_000_000;
+
+    public static Score fromMap(Map<String, Object> m) {
+        String id = str(m, "id");
+        String day = str(m, "day");
+        String name = str(m, "name").toUpperCase();
+        if (!ID.matcher(id).matches()) {
+            throw new IllegalArgumentException("bad id");
+        }
+        if (!DAY.matcher(day).matches()) {
+            throw new IllegalArgumentException("bad day");
+        }
+        if (!NAME.matcher(name).matches()) {
+            throw new IllegalArgumentException("bad name");
+        }
+        return new Score(id, day, name,
+                (long) num(m, "ts", 0, Long.MAX_VALUE),
+                (int) num(m, "score", 0, MAX_SCORE),
+                (int) num(m, "acc", 0, 100),
+                (int) num(m, "rt", 0, 60_000),
+                (int) num(m, "bestRt", 0, 60_000),
+                (int) num(m, "combo", 0, 10_000),
+                (int) num(m, "storms", 0, 10_000));
+    }
+
+    private static String str(Map<String, Object> m, String k) {
+        Object v = m.get(k);
+        if (!(v instanceof String s)) {
+            throw new IllegalArgumentException("missing " + k);
+        }
+        return s;
+    }
+
+    private static double num(Map<String, Object> m, String k, double min, double max) {
+        Object v = m.get(k);
+        if (v == null) {
+            return min;
+        }
+        if (!(v instanceof Double d) || d.isNaN() || d < min || d > max) {
+            throw new IllegalArgumentException("bad " + k);
+        }
+        return Math.floor(d);
+    }
+
+    public Map<String, Object> toMap() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", id);
+        m.put("day", day);
+        m.put("name", name);
+        m.put("ts", ts);
+        m.put("score", score);
+        m.put("acc", acc);
+        m.put("rt", rt);
+        m.put("bestRt", bestRt);
+        m.put("combo", combo);
+        m.put("storms", storms);
+        return m;
+    }
+
+    public String toJson() {
+        return Json.write(toMap());
+    }
+}

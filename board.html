@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SKYFLICK leaderboard</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="board">
+<div class="sky"><div class="sun"></div><div class="grid"></div></div>
+<main>
+  <header><h1>SKYFLICK</h1><p id="date">TODAY'S TOP PILOTS</p></header>
+  <section class="cols">
+    <ol id="list"></ol>
+    <aside>
+      <div class="card" id="latest"><h2>LATEST FLIGHT</h2><div class="big" id="lname">---</div><div class="score" id="lscore">0</div><div id="lstats"></div></div>
+      <div class="card stats">
+        <div><span id="runs">0</span><label>FLIGHTS TODAY</label></div>
+        <div><span id="bestrt">-</span><label>FASTEST REACTION</label></div>
+        <div><span id="avgacc">-</span><label>AVERAGE ACCURACY</label></div>
+      </div>
+      <p class="cta">Play at the booth. 45 seconds. Beat the top score.</p>
+    </aside>
+  </section>
+  <footer>Works offline. Staff keys: E export CSV, Shift+R reset today.</footer>
+</main>
+<script type="module" src="js/board.js"></script>
+</body>
+</html>

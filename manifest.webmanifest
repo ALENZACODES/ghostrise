@@ -1,0 +1,16 @@
+{
+  "name": "SKYFLICK",
+  "short_name": "SKYFLICK",
+  "start_url": "./?booth",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#060924",
+  "theme_color": "#1a1360",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
