@@ -1,11 +1,12 @@
 # Soak test results
 
-Each file here is the output of one `tools/soak.py` run: a bot plays run after run in one page with no reload, and the numbers are written out as they were measured.
+Each file here is the output of one `tools/soak.py` run: a bot plays run after run in one page with no reload, and the numbers are written out as they were measured. There is no recorded soak for build 2026.12.14-6. The files below remain evidence for their own builds.
 
 | File | What ran |
 | --- | --- |
 | [2026-12-14-headless-30min.json](2026-12-14-headless-30min.json) | Build 2026.12.14-2, 30 minutes, booth mode, leaderboard pre-filled to 2,000 scores, headless Chrome 158 at 1280x720 on a 2-core cloud machine with no GPU (every frame drawn in software) |
 | [2026-12-14-headless-10min-build5.json](2026-12-14-headless-10min-build5.json) | Build 2026.12.14-5, 10 minutes, booth mode, today's board pre-filled to 2,000 scores so every race has 2,000 ghosts, headless Chrome 157 at 1280x720 on an 8-core cloud machine with no GPU. For part of the run the same machine was also rendering the README media. |
+| [2026-12-14-headless-10min-build6.json](2026-12-14-headless-10min-build6.json) | Build 2026.12.14-6 (rules sky-v2), 10 minutes, booth mode, this sky's board pre-filled to 2,000 scores so every race has 2,000 ghosts, headless Chrome 157 at 1280x720 on the same cloud machine, run on its own. |
 
 ## Reading a result
 
@@ -22,9 +23,12 @@ Each file here is the output of one `tools/soak.py` run: a bot plays run after r
 
 ## What is still missing
 
-Thirty minutes in a headless browser shows the booth loop holds together on a full leaderboard. It does not show a day at a booth, and software drawing says little about frame rates on a gaming PC. The recorded run is also older than the ghost race: from build 2026.12.14-5 a run on a full board races 2,000 ghosts, and that has not been soaked yet. Two more runs belong in this folder:
+The 30-minute run on build 2026.12.14-2 predates the ghost race. The 10-minute run on build 2026.12.14-5 does exercise a full field of 2,000 ghosts. Neither covers the `sky-v2` course and relay changes in build 2026.12.14-6. Neither establishes a day at a booth or frame rates on the intended gaming PC.
+
+Run the current build before recording new evidence, and keep its build, duration, hardware and complete output with the result. Longer unattended and visible hardware runs are still planned. These are instructions for later work, not completed checks:
 
 ```
 python3 tools/soak.py http://127.0.0.1:8000 --minutes 480 --out docs/soak/<date>-headless-8h.json
 python3 tools/soak.py http://127.0.0.1:8000 --minutes 60 --headed --note "<the booth PC and its display>" --out docs/soak/<date>-booth-pc.json
 ```
+

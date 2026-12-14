@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 from playwright.sync_api import sync_playwright
@@ -26,7 +27,7 @@ W, H = 1280, 720
 results = []
 
 STATE = """() => { const k = window.__skyflick, g = k.g; return { state: k.state, stateT: k.stateT, initials: k.initials,
-  last: k.lastEntry ? { name: k.lastEntry.name, score: k.lastEntry.score, rt: k.lastEntry.rt, bestRt: k.lastEntry.bestRt, pace: k.lastEntry.pace || '' } : null,
+  last: k.lastEntry ? { name: k.lastEntry.name, score: k.lastEntry.score, rt: k.lastEntry.rt, bestRt: k.lastEntry.bestRt, pace: k.lastEntry.pace || '', sky: k.lastEntry.sky, rules: k.lastEntry.rules } : null,
   saved: k.Store.all().length, buttons: k.buttons, sky: k.sky, link: k.link, race: k.race, report: k.report,
   turns: k.Turns.all().map(t => t.out),
   g: g ? { t: g.t, score: g.score, combo: g.combo, hits: g.hits, shots: g.shots, stormHits: g.stormHits, flick: g.flick.slice(-3), phase: g.phase,
@@ -228,7 +229,11 @@ def run_a(g):
     ok('the results carry a flight report: one line for each phase and a tip',
        all(1 <= (rep.get(k) or {}).get('pips', 0) <= 5 for k in ('flick', 'track', 'storm')) and 'median' in rep['flick']['line'] and 'dodged' in rep['storm']['line'] and len(rep.get('tip', '')) > 10, rep)
     ok('the race against the host has a verdict', s['race'] and s['race']['mode'] == 'house' and s['race']['label'] == 'NIM', s['race'])
-    ok('the take-home link is on the public address and names this sky', s['link'].startswith('https://') and ('?sky=' + s['sky'] + '&ghost=') in s['link'] and len(s['link']) <= 122, s['link'])
+    link = urllib.parse.urlsplit(s['link'])
+    query = urllib.parse.parse_qs(link.query)
+    ok('the take-home link preserves this sky and rules version within the encoder capacity',
+       link.scheme == 'https' and query.get('sky') == [last['sky']] and query.get('rules') == [last['rules']]
+       and bool(query.get('ghost')) and len(s['link'].encode()) <= 213, s['link'])
 
     # ----- booth reset -----
     g.run(20500)
@@ -316,7 +321,10 @@ def board_checks(b):
     pg = ctx.new_page()
     pg.goto(BASE + '/index.html')
     pg.wait_for_timeout(500)
-    pg.evaluate("""() => { const S = window.__skyflick.Store; for (let i = 0; i < 12; i++) S.add({ name: 'T' + String(i).padStart(2, '0'), score: 60000 - i * 3100, acc: 90, rt: 400, bestRt: 250, combo: 20, storms: 0, hits: 90, shots: 100 }); }""")
+    pg.evaluate("""() => { const k = window.__skyflick, S = k.Store, course = k.Relay.context();
+      for (let i = 0; i < 12; i++) S.add({ ...course, name: 'T' + String(i).padStart(2, '0'), score: 60000 - i * 3100, acc: 90, rt: 400, bestRt: 250, combo: 20, storms: 0, hits: 90, shots: 100 });
+      S.add({ ...course, sky: 'OTHER-SKY', name: 'ALT', score: 99000, acc: 90, rt: 400, bestRt: 250, combo: 20, storms: 0 });
+      S.add({ name: 'OLD', score: 98000, acc: 90, rt: 400, bestRt: 250, combo: 20, storms: 0 }); }""")
     for (w, h) in ((1280, 720), (1366, 768), (1920, 1080), (3840, 2160), (1080, 1920)):
         bd = ctx.new_page()
         bd.set_viewport_size({'width': w, 'height': h})
@@ -332,6 +340,9 @@ def board_checks(b):
     bd = ctx.new_page()
     bd.goto(BASE + '/board.html')
     bd.wait_for_timeout(300)
+    scoped = bd.evaluate("""() => ({ names: [...document.querySelectorAll('#list li .n')].map(n => n.textContent), count: document.querySelector('#runs').textContent })""")
+    ok('the board excludes other skies and legacy scores from both ranks and statistics',
+       'ALT' not in scoped['names'] and 'OLD' not in scoped['names'] and scoped['count'] == '12', scoped)
     pg.bring_to_front()
     pg.mouse.click(960, 460)
     pg.wait_for_timeout(3600)  # countdown plus a second of play, in real time
@@ -347,6 +358,7 @@ def board_checks(b):
     ok('the leaderboard screen shows the chase: a place on pace and two lanes', chase['lanes'] and chase['rival'].startswith('T') and chase['head'].startswith('ON PACE FOR #') and 'on pace' in chase['row'] and max(chase['you'], chase['other']) == 100, chase)
     code = bd.evaluate("() => ({ shown: !document.querySelector('#home').hidden, size: document.querySelector('#qr').width, text: document.querySelector('#hometext').textContent })")
     ok('the leaderboard screen offers the line a warm-up code', code['shown'] and code['size'] >= 29 * 8 and 'phone' in code['text'], code)
+    ok('the warm-up screen identifies its score target as a model pace', 'model pace' in code['text'], code['text'])
     pg.close()  # the fan's window disappears mid-run
     bd.wait_for_timeout(3600)
     gone = bd.evaluate("() => ({ live: !!document.querySelector('#list li.live'), card: document.querySelector('#ltitle').textContent })")
@@ -410,9 +422,11 @@ def relay_checks(b):
     tv.goto(RELAY + '/board.html')
     tv.wait_for_timeout(1500)
     ok('relay: the leaderboard screen knows it is relay-fed', tv.evaluate("() => /relay/.test(document.querySelector('footer').textContent)"))
-    day = datetime.date.today().isoformat()
+    course = tv.evaluate("""async () => { const { today } = await import('./js/store.js');
+      const { RULESET } = await import('./js/rules.js'); return { day: today(), sky: today(), rules: RULESET }; }""")
+    day = course['day']
     rid = 'chk' + format(int(time.time() * 1000), 'x')[-8:]
-    body = json.dumps({'id': rid, 'day': day, 'name': 'TST', 'score': 4321, 'acc': 90, 'rt': 400, 'bestRt': 250, 'combo': 12, 'storms': 0, 'ts': int(time.time() * 1000)}).encode()
+    body = json.dumps({**course, 'id': rid, 'name': 'TST', 'score': 4321, 'acc': 90, 'rt': 400, 'bestRt': 250, 'combo': 12, 'storms': 0, 'ts': int(time.time() * 1000)}).encode()
     req = urllib.request.Request(RELAY + '/api/scores', data=body, method='POST')
     key = os.environ.get('SKYFLICK_STATION_KEY')
     if key:
@@ -431,7 +445,7 @@ def relay_checks(b):
     # the relay laptop drops off the network: the station keeps the score and sends it later
     station.route('**/api/**', lambda route: route.abort())
     queued = station.evaluate("""async () => { const k = window.__skyflick; await k.Relay.check();
-      const e = k.Store.add({ name: 'QUE', score: 2222, acc: 90, rt: 400, bestRt: 300, combo: 9, storms: 0, hits: 30, shots: 33 });
+      const e = k.Store.add({ ...k.Relay.context(), name: 'QUE', score: 2222, acc: 90, rt: 400, bestRt: 300, combo: 9, storms: 0, hits: 30, shots: 33 });
       await new Promise(r => setTimeout(r, 300)); return { id: e.id, on: k.Relay.on, queued: k.Relay.queued }; }""")
     ok('relay: with the relay unreachable a score waits on the station', not queued['on'] and queued['queued'] == 1, queued)
     station.unroute('**/api/**')
@@ -479,3 +493,4 @@ with sync_playwright() as p:
 
 print(f'{sum(results)} passed, {len(results) - sum(results)} failed')
 sys.exit(0 if all(results) else 1)
+
