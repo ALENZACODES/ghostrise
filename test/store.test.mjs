@@ -138,9 +138,9 @@ test('CSV: today by default, every stored day on request', () => {
   const a = Store.add(run('AAA', 100, { storms: 2 }));
   Store._save([...Store.all(), { ...a, id: 'old002', day: '2020-01-01', name: 'OLD' }]);
   const rows = Store.csv().split('\r\n');
-  assert.equal(rows[0], 'day,time,name,score,accuracy,flick_ms,fastest_flick_ms,max_combo,storms_hit');
+  assert.equal(rows[0], 'day,time,name,score,accuracy,flick_ms,fastest_flick_ms,max_combo,storms_hit,sky,rules');
   assert.equal(rows.length, 2);
-  assert.ok(rows[1].startsWith(today() + ',') && rows[1].endsWith(',AAA,100,90,400,300,12,2'));
+  assert.ok(rows[1].startsWith(today() + ',') && rows[1].endsWith(',AAA,100,90,400,300,12,2,,'));
   assert.equal(Store.csv(null).split('\r\n').length, 3);
 });
 
@@ -181,12 +181,14 @@ const snapshot = (scores, more = {}) => ({
 
 async function withRelay(ns, fn) {
   fresh(ns);
-  const originalFetch = globalThis.fetch, timeout = Relay.timeoutMs;
+  const originalFetch = globalThis.fetch, timeout = Relay.timeoutMs, context = Relay.context;
+  Relay.context = null;
   Relay.expected = true; Relay.on = false; Relay.needsKey = false; Relay.lastError = '';
   Relay.timeoutMs = 30; Relay._setPending([]);
   try { await fn(); }
   finally {
     globalThis.fetch = originalFetch;
+    Relay.context = context;
     Relay.expected = false; Relay.on = false; Relay.timeoutMs = timeout;
   }
 }
@@ -514,7 +516,7 @@ test('a day clear removes the last-posted confirmation marker and preserves late
 
 test('a run\'s pace is kept only as well-formed text, and a bad pace never costs the score', () => {
   fresh('.pace');
-  const good = '0.' + Array(14).fill('a1').join('.');
+  const good = '0.' + Array(13).fill('a1').join('.') + '.dw'; // last sample is the score, 500
   Store._save([score('pace1', 500, { pace: good }), score('pace2', 400, { pace: [1, 2, 3] }), score('pace3', 300, { pace: 'nope' }), score('pace4', 200, { pace: good + '.zz' }), score('pace5', 100)]);
   const byId = Object.fromEntries(Store.all().map(e => [e.id, e]));
   assert.equal(byId.pace1.pace, good);
@@ -526,7 +528,7 @@ test('a run\'s pace is kept only as well-formed text, and a bad pace never costs
 
 test('everything a station stores or uploads for a score is a flat value the relay can parse', async () => {
   await withRelay('.flat', async () => {
-    const e = Store.add(run('SKY', 4321, { pace: '0.' + Array(14).fill('2s').join('.') }));
+    const e = Store.add(run('SKY', 4321, { pace: '0.' + Array(13).fill('2s').join('.') + '.' + (4321).toString(36) }));
     assert.equal(e.pace.split('.').length, 15);
     const queued = JSON.parse(mem.get('skyflick.v1.scores.flat.pending'));
     assert.equal(queued.length, 1);
@@ -535,3 +537,128 @@ test('everything a station stores or uploads for a score is a flat value the rel
     }
   });
 });
+
+test('one day keeps separate rankings for each sky and rules version, with legacy scores archived', () => {
+  fresh('.contexts');
+  const context = { sky: 'BOOTH-A', rules: 'sky-v2' };
+  const entries = [
+    score('ctx01', 200, { ...context, name: 'ONE' }),
+    score('ctx02', 400, { ...context, name: 'TWO' }),
+    score('ctx03', 9000, { sky: 'BOOTH-B', rules: 'sky-v2' }),
+    score('ctx04', 8000, { sky: 'BOOTH-A', rules: 'sky-v1' }),
+    score('ctx05', 10000)
+  ];
+  Store._save(entries);
+  assert.deepEqual(Store.top(today(), 10, context).map(e => e.id), ['ctx02', 'ctx01']);
+  assert.deepEqual(Store.top(today(), 10, { sky: 'BOOTH-B', rules: 'sky-v2' }).map(e => e.id), ['ctx03']);
+  assert.deepEqual(Store.top(today(), 10, context).map(e => e.id), ['ctx02', 'ctx01']);
+  assert.equal(Store.rankFor(300, today(), context), 2);
+  assert.equal(Store.rankOf(entries[0]), 2);
+  assert.equal(Store.rankOf(entries[2]), 1);
+  assert.equal(Store.rankOf(entries[4]), 1);
+  assert.equal(Store.countDay(today(), context), 2);
+  assert.equal(Store.dayStats(today(), context).best, 400);
+  assert.equal(Store.countDay(), 5); // unfiltered archive queries keep every context
+  assert.equal(Store.all().find(e => e.id === 'ctx05').sky, undefined);
+  assert.ok(Store.csv().includes(',BOOTH-A,sky-v2'));
+});
+
+test('partial or malformed context is rejected instead of being relabelled as this sky', () => {
+  fresh('.badcontext');
+  Store._save([
+    score('validctx', 10, { sky: 'BOOTH-A', rules: 'sky-v2' }),
+    score('legacy01', 20),
+    score('badsky1', 30, { sky: 'BOOTH-A' }),
+    score('badrule1', 40, { rules: 'sky-v2' }),
+    score('badrule2', 50, { sky: 'BOOTH-A', rules: '' }),
+    score('badsky2', 60, { sky: '=SUM(1,2)', rules: 'sky-v2' })
+  ]);
+  assert.deepEqual(Store.all().map(e => e.id), ['validctx', 'legacy01']);
+  assert.deepEqual(Store.top(today(), 10, { sky: 'BOOTH-A' }), []);
+  assert.throws(() => Store.add(run('BAD', 100, { sky: 'BOOTH-A' })), /invalid score/);
+});
+
+test('a run keeps its start date when the supplied day differs from the save date', () => {
+  fresh('.startday');
+  const context = { sky: '2020-01-01', rules: 'sky-v2' };
+  const entry = Store.add(run('OLD', 100, { ...context, day: '2020-01-01' }));
+  assert.equal(entry.day, '2020-01-01');
+  assert.equal(Store.countDay(today(), context), 0);
+  assert.equal(Store.countDay('2020-01-01', context), 1);
+  assert.equal(Store.rankOf(entry), 1);
+});
+
+test('the bounded display keeps leaders from another sky when one context produces many scores', () => {
+  fresh('.contextcap');
+  const first = score('skyfirst', 500, { ts: 1, sky: 'FIRST', rules: 'sky-v2' });
+  const later = Array.from({ length: 2100 }, (_, i) => score('ctxlater' + i, 10000 + i, {
+    ts: i + 2, sky: 'SECOND', rules: 'sky-v2'
+  }));
+  Store._save([first, ...later]);
+  assert.equal(Store.all().length, Store.cap);
+  assert.equal(Store.top(today(), 1, { sky: 'FIRST', rules: 'sky-v2' })[0].id, first.id);
+  assert.equal(Store.top(today(), 1, { sky: 'SECOND', rules: 'sky-v2' })[0].id, 'ctxlater2099');
+});
+
+test('pace must stay within bounds and finish on its own score without requiring monotonic scores', () => {
+  fresh('.pacefinal');
+  const pack = values => values.map(v => v.toString(36)).join('.');
+  const valid = pack([...Array(13).fill(700), 400, 500]); // a storm can lower a score
+  Store._save([
+    score('paceok', 500, { pace: valid }),
+    score('paceend', 499, { pace: valid }),
+    score('pacemax', 500, { pace: pack([1000001, ...Array(13).fill(0), 500]) })
+  ]);
+  assert.equal(Store.all()[0].pace, valid);
+  assert.equal(Store.all()[1].pace, undefined);
+  assert.equal(Store.all()[2].pace, undefined);
+  assert.equal(Store.countDay(), 3);
+});
+
+test('a complete scoped snapshot cannot remove other skies, other rules or legacy scores', () => {
+  fresh('.scopedsync');
+  const context = { sky: 'BOOTH-A', rules: 'sky-v2' };
+  const kept = score('scope001', 100, context);
+  Store._save([
+    kept, score('scope002', 200, context),
+    score('scope003', 300, { sky: 'BOOTH-B', rules: 'sky-v2' }),
+    score('scope004', 400, { sky: 'BOOTH-A', rules: 'sky-v1' }), score('scope005', 500)
+  ]);
+  Store.sync(today(), [kept], true, new Set(), Date.now(), 0, context);
+  assert.deepEqual(Store.all().map(e => e.id), ['scope001', 'scope003', 'scope004', 'scope005']);
+  assert.equal(Store.countDay(today(), context), 1);
+});
+
+test('relay snapshots request the active sky and rules and keep its recorded pace', async () => {
+  await withRelay('.contextpull', async () => {
+    const context = { sky: 'BOOTH-A', rules: 'sky-v2' };
+    const pace = Array(14).fill('0').join('.') + '.dw';
+    const entry = score('remote01', 500, { ...context, pace });
+    Relay.context = () => context;
+    Relay.on = true;
+    let requested;
+    globalThis.fetch = async url => { requested = url; return response(200, snapshot([entry])); };
+    await Relay.pull();
+    assert.ok(requested.endsWith('&sky=BOOTH-A&rules=sky-v2'));
+    assert.equal(Store.top(today(), 1, context)[0].pace, pace);
+    assert.equal(Relay.confirmed(entry.id), true);
+  });
+});
+
+test('a snapshot started for an old sky is ignored after the selected sky changes', async () => {
+  await withRelay('.contextswitch', async () => {
+    let context = { sky: 'BOOTH-A', rules: 'sky-v2' };
+    Relay.context = () => context;
+    Relay.on = true;
+    const entry = score('switch01', 500, context);
+    let finish;
+    globalThis.fetch = async () => new Promise(resolve => { finish = resolve; });
+    const pending = Relay.pull();
+    context = { sky: 'BOOTH-B', rules: 'sky-v2' };
+    finish(response(200, snapshot([entry])));
+    await pending;
+    assert.equal(Store.all().length, 0);
+    assert.equal(Relay.confirmed(entry.id), false);
+  });
+});
+

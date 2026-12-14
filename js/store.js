@@ -6,6 +6,8 @@ const BASE = 'skyflick.v1.scores';
 const LIVE = 'skyflick.v1.live';
 const STATION_KEY = 'skyflick.v1.stationKey';
 const CAP = 2000;
+const SKY = /^[A-Z0-9-]{1,16}$/;
+const RULES = /^[a-z0-9][a-z0-9.-]{0,23}$/;
 let bc = null;
 try { if (typeof BroadcastChannel === 'function') bc = new BroadcastChannel('skyflick'); } catch (e) { /* use storage events when the channel is blocked */ }
 if (bc && typeof bc.unref === 'function') bc.unref();
@@ -20,11 +22,31 @@ export function today(d = new Date()) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
+// A score without a known sky and rules stays in the archive. Never guess its context from the
+// date: older builds and challenge links could put several different skies on that day's board.
+function hasContext(e) { return e.sky !== undefined || e.rules !== undefined; }
+function validContext(e) {
+  return e && typeof e.sky === 'string' && SKY.test(e.sky)
+    && typeof e.rules === 'string' && RULES.test(e.rules);
+}
+function inContext(e, context) {
+  return context === null || validContext(context) && e.sky === context.sky && e.rules === context.rules;
+}
+function contextKey(context) {
+  return context === null ? '*' : validContext(context) ? context.sky + '|' + context.rules : '!';
+}
+function validPace(text, finalScore) {
+  if (!isPace(text)) return false;
+  const values = text.split('.').map(v => parseInt(v, 36));
+  return values.every(v => v <= 1000000) && values[values.length - 1] === finalScore;
+}
+
 function wellFormed(e) {
   return e && typeof e.id === 'string' && /^[a-z0-9]{4,24}$/.test(e.id)
     && typeof e.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.day)
     && Number.isSafeInteger(e.score) && e.score >= 0 && e.score <= 1000000
-    && Number.isSafeInteger(e.ts) && e.ts >= 0;
+    && Number.isSafeInteger(e.ts) && e.ts >= 0
+    && (!hasContext(e) || validContext(e));
 }
 
 function cleanList(list) {
@@ -37,7 +59,7 @@ function cleanList(list) {
       score[key] = Number.isFinite(e[key]) ? Math.max(0, Math.min(max, Math.floor(e[key]))) : 0;
     }
     // The run's pace travels as text. Anything else in that field is dropped, and the score stays.
-    if (!isPace(score.pace)) delete score.pace;
+    if (!validPace(score.pace, score.score)) delete score.pace;
     out.push(score);
   }
   return out;
@@ -80,11 +102,16 @@ function writeList(key, list) {
 
 function ranking(a, b) { return b.score - a.score || a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }
 
-// Keep today's best ten even after a long day reaches the cap. The rest are the newest scores.
+// Keep today's best ten in each known context before filling with the newest scores. An archive
+// is its own group. The overall cap still applies if the station has more than 200 full groups.
 // Counts and averages describe this retained list; the relay keeps its complete score log.
 function trim(list) {
   if (list.length <= CAP) return list;
-  const leaders = list.filter(e => e.day === today()).sort(ranking).slice(0, 10);
+  const groups = new Map(), leaders = [];
+  for (const e of list.filter(e => e.day === today()).sort(ranking)) {
+    const key = hasContext(e) ? contextKey(e) : 'archive', count = groups.get(key) || 0;
+    if (count < 10 && leaders.length < CAP) { leaders.push(e); groups.set(key, count + 1); }
+  }
   const ids = new Set(leaders.map(e => e.id));
   return leaders.concat(list.filter(e => !ids.has(e.id)).sort((a, b) => b.ts - a.ts).slice(0, CAP - leaders.length));
 }
@@ -118,8 +145,10 @@ export const Store = {
   _fresh() { this.invalidate(); return this.all(); },
 
   add(entry) {
-    const e = { ...entry, name: cleanName(entry.name), day: today(), ts: Date.now() };
+    let e = { ...entry, name: cleanName(entry.name), day: entry.day === undefined ? today() : entry.day, ts: Date.now() };
     e.id = e.ts.toString(36) + Math.random().toString(36).slice(2, 7);
+    e = cleanList([e])[0];
+    if (!e) throw new Error('invalid score');
     this._save([...this._fresh(), e]);
     post({ type: 'score', ns: this.ns, entry: e });
     Relay.push(e);
@@ -139,13 +168,14 @@ export const Store = {
   },
   // Only a complete snapshot can remove scores by absence. Recent and queued local scores stay;
   // explicit staff removals and clear watermarks are applied separately, even on a partial day.
-  sync(day, list, complete, keep = new Set(), since = Date.now(), clearedAt = 0) {
-    let changed = this.merge(list);
+  sync(day, list, complete, keep = new Set(), since = Date.now(), clearedAt = 0, context = null) {
+    const scoped = list.filter(e => wellFormed(e) && inContext(e, context));
+    let changed = this.merge(scoped);
     if (!complete) return changed;
-    const onRelay = new Set(list.filter(wellFormed).map(e => e.id));
+    const onRelay = new Set(scoped.map(e => e.id));
     const all = this.all();
     const gone = e => onRelay.size ? !onRelay.has(e.id) : e.ts <= clearedAt && clearedAt > 0;
-    const kept = all.filter(e => e.day !== day || !gone(e) || keep.has(e.id) || e.ts > since - 15000);
+    const kept = all.filter(e => e.day !== day || !inContext(e, context) || !gone(e) || keep.has(e.id) || e.ts > since - 15000);
     if (kept.length !== all.length) {
       changed += all.length - kept.length;
       this._save(kept);
@@ -153,24 +183,30 @@ export const Store = {
     }
     return changed;
   },
-  top(day = today(), n = 10) {
-    const key = day + '|' + n;
+  top(day = today(), n = 10, context = null) {
+    const key = day + '|' + n + '|' + contextKey(context);
     let hit = this._tops.get(key);
     if (!hit || this._listKey !== this.key() || !this._list) {
-      hit = this.all().filter(e => e.day === day).sort(ranking).slice(0, n);
+      hit = this.all().filter(e => e.day === day && inContext(e, context)).sort(ranking).slice(0, n);
       this._tops.set(key, hit);
     }
     return hit;
   },
-  rankOf(e) { return this.top(e.day, Infinity).findIndex(x => x.id === e.id) + 1; },
-  rankFor(score, day = today()) {
+  rankOf(e) {
+    const stored = this.all().find(x => x.id === e.id);
+    if (!stored) return 0;
+    const list = hasContext(stored) ? this.top(stored.day, Infinity, stored)
+      : this.top(stored.day, Infinity).filter(x => !hasContext(x));
+    return list.findIndex(x => x.id === stored.id) + 1;
+  },
+  rankFor(score, day = today(), context = null) {
     let rank = 1;
-    for (const e of this.top(day, Infinity)) { if (e.score >= score) rank++; else break; }
+    for (const e of this.top(day, Infinity, context)) { if (e.score >= score) rank++; else break; }
     return rank;
   },
-  countDay(day = today()) { return this.top(day, Infinity).length; },
-  dayStats(day = today()) {
-    const list = this.top(day, Infinity);
+  countDay(day = today(), context = null) { return this.top(day, Infinity, context).length; },
+  dayStats(day = today(), context = null) {
+    const list = this.top(day, Infinity, context);
     if (!list.length) return { runs: 0, bestRt: 0, avgAcc: 0, best: 0 };
     const rts = list.map(e => e.bestRt).filter(v => v > 0);
     return {
@@ -197,10 +233,10 @@ export const Store = {
     return all.length - kept.length;
   },
   csv(day = today()) {
-    const rows = [['day', 'time', 'name', 'score', 'accuracy', 'flick_ms', 'fastest_flick_ms', 'max_combo', 'storms_hit']];
+    const rows = [['day', 'time', 'name', 'score', 'accuracy', 'flick_ms', 'fastest_flick_ms', 'max_combo', 'storms_hit', 'sky', 'rules']];
     const list = this.all().filter(e => day === null || e.day === day).sort((a, b) => a.ts - b.ts);
     for (const e of list) {
-      rows.push([e.day, new Date(e.ts).toLocaleTimeString('en-GB'), e.name, e.score, e.acc, e.rt || '', e.bestRt || '', e.combo, e.storms]);
+      rows.push([e.day, new Date(e.ts).toLocaleTimeString('en-GB'), e.name, e.score, e.acc, e.rt || '', e.bestRt || '', e.combo, e.storms, e.sky || '', e.rules || '']);
     }
     return rows.map(row => row.join(',')).join('\r\n');
   }
@@ -281,9 +317,17 @@ export const Relay = {
   queuePersistent: true,
   lastError: '',
   snapshotDay: '', snapshotCount: 0, snapshotComplete: false,
+  context: null, // the game and board supply a pair or a getter so the daily sky can roll over
   timeoutMs: 5000,
   _busy: false, _again: false, _timer: null, _tick: null, _events: null,
   _accepted: new Map(), _lastAccepted: new Map(), _retired: new Map(),
+
+  currentContext() {
+    const context = typeof this.context === 'function' ? this.context() : this.context;
+    if (context == null) return null;
+    if (!validContext(context)) throw new Error('invalid relay context');
+    return { sky: context.sky, rules: context.rules };
+  },
 
   accepted() {
     const key = Store.key();
@@ -417,8 +461,10 @@ export const Relay = {
     if (!this.on) return;
     const ns = Store.ns, day = today(), since = Date.now();
     try {
-      const { response, data } = await requestJSON('api/scores?sync=1&limit=2000&day=' + day, { cache: 'no-store' }, this.timeoutMs);
-      if (Store.ns !== ns) return;
+      const context = this.currentContext();
+      const scope = context ? '&sky=' + encodeURIComponent(context.sky) + '&rules=' + encodeURIComponent(context.rules) : '';
+      const { response, data } = await requestJSON('api/scores?sync=1&limit=2000&day=' + day + scope, { cache: 'no-store' }, this.timeoutMs);
+      if (Store.ns !== ns || today() !== day || contextKey(context) !== contextKey(this.currentContext())) return;
       if (!response.ok || !data || !Array.isArray(data.scores) || !Array.isArray(data.removed)
           || !Number.isSafeInteger(data.count) || data.count < 0 || typeof data.complete !== 'boolean'
           || !Number.isSafeInteger(data.clearedAt) || data.clearedAt < 0) throw new Error('invalid relay snapshot');
@@ -427,9 +473,9 @@ export const Relay = {
       if (removed.length) Store.removeMany(removed);
       if (data.clearedAt > 0) { this.retireDay(day, data.clearedAt); Store.clearDay(day, data.clearedAt); }
       const keep = new Set(this.pending().map(e => e.id));
-      const scores = data.scores.filter(entry => wellFormed(entry) && !this.isRetired(entry));
-      Store.sync(day, scores, data.complete, keep, since, data.clearedAt);
-      for (const entry of data.scores) this.confirm(entry);
+      const scores = data.scores.filter(entry => wellFormed(entry) && inContext(entry, context) && !this.isRetired(entry));
+      Store.sync(day, scores, data.complete, keep, since, data.clearedAt, context);
+      for (const entry of scores) this.confirm(entry);
       this.snapshotDay = day; this.snapshotCount = data.count; this.snapshotComplete = data.complete;
       this.on = true;
       if (!this.queued) this.lastError = '';
@@ -453,3 +499,4 @@ export const Relay = {
     });
   }
 };
+

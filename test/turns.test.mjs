@@ -38,7 +38,7 @@ test('unknown outcomes and broken numbers are refused', () => {
   assert.equal(Turns.add(turn('saved', { at: -5 })), null);
   assert.equal(Turns.all().length, 0);
   assert.equal(Turns.add(turn('hidden', { ready: -40, result: NaN })).ready, 0, 'a negative time is stored as zero');
-  assert.deepEqual(OUTCOMES, ['saved', 'unnamed', 'untouched', 'no-hits', 'hidden']);
+  assert.deepEqual(OUTCOMES, ['saved', 'unnamed', 'untouched', 'no-hits', 'hidden', 'resized']);
 });
 
 test('summary: counts by outcome, median turn and result times, replays and the last hour', () => {
@@ -53,7 +53,7 @@ test('summary: counts by outcome, median turn and result times, replays and the 
   Turns.add(turn('no-hits', { at: now - 10 * 60000, ready: 13000 }));
   Turns.add(turn('hidden', { at: now - 5 * 60000, ready: 7000 }));
   assert.deepEqual(Turns.summary(today(), now), {
-    started: 6, saved: 2, unnamed: 1, untouched: 1, noHits: 1, hidden: 1, played: 3,
+    started: 6, saved: 2, unnamed: 1, untouched: 1, noHits: 1, hidden: 1, resized: 0, played: 3,
     medianReady: 70000, medianResult: 60000, again: 1, repeat: 1, lastHour: 6
   });
   assert.equal(Turns.summary(today(), now + 35 * 60000).lastHour, 3, 'turns older than an hour drop out of the last hour');
@@ -68,6 +68,18 @@ test('summary: an empty day is all zeros, and another day is not counted', () =>
   assert.equal(Turns.all().length, 1);
   assert.equal(Turns.summary().started, 0);
   assert.equal(Turns.summary('2020-01-01').started, 1);
+});
+
+test('a resized flight is recorded as an interruption and is excluded from played-turn medians', () => {
+  fresh('.resized');
+  Turns.add(turn('saved', { result: 50000, ready: 60000, score: 1000 }));
+  Turns.add(turn('resized', { ready: 7000, score: 0 }));
+  const summary = Turns.summary();
+  assert.equal(summary.started, 2);
+  assert.equal(summary.resized, 1);
+  assert.equal(summary.played, 1);
+  assert.equal(summary.medianReady, 60000);
+  assert.match(Turns.csv(), /,resized,,7\.0,0,0,0/);
 });
 
 test('summary is recomputed when a turn is added, even inside its two-second reuse window', () => {
@@ -135,3 +147,4 @@ test('a staff screen in another window sees turns after a fresh read; damaged st
   mem.set('skyflick.v1.turns.t10', '{"not":"a list"}');
   assert.deepEqual(Turns.all(true), []);
 });
+

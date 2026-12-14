@@ -26,7 +26,7 @@
         <div id="lstats"></div>
       </div>
       <div class="card stats">
-        <div><span id="runs">0</span><label>SCORES STORED TODAY</label></div>
+        <div><span id="runs">0</span><label>SCORES ON THIS SKY TODAY</label></div>
         <div><span id="bestrt">-</span><label>FASTEST FLICK</label></div>
         <div><span id="avgacc">-</span><label>AVERAGE ACCURACY</label></div>
       </div>
@@ -39,19 +39,20 @@
         <canvas id="qr" width="1" height="1" role="img" aria-label="Code that opens the game on today's sky"></canvas>
         <p><b>WAITING? WARM UP.</b><span id="hometext">Scan to fly today's sky on your phone.</span></p>
       </div>
-      <p class="cta">Play at the booth. 45 seconds. Same sky for every pilot.</p>
+      <p class="cta">Play at the booth. 45 seconds of play. One sky to chase.</p>
     </aside>
   </section>
   <footer>
     <p id="foot" role="status"></p>
     <nav id="staff-tools" aria-label="Leaderboard staff tools" hidden>
-      <button id="export-day" type="button">EXPORT CSV</button>
+      <button id="export-day" type="button">EXPORT ALL SKIES CSV</button>
       <button id="export-turns" type="button">EXPORT TURNS</button>
       <button id="remove-latest" type="button" disabled>REMOVE LATEST</button>
-      <button id="clear-day" type="button">CLEAR TODAY</button>
+      <button id="clear-day" type="button">CLEAR ALL SKIES TODAY</button>
     </nav>
   </footer>
 </main>
 <script type="module" src="js/board.js"></script>
 </body>
 </html>
+

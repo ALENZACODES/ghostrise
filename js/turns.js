@@ -7,8 +7,8 @@ import { median } from './rules.js';
 const BASE = 'skyflick.v1.turns';
 const CAP = 4000;
 // saved: initials entered. unnamed: played, initials screen left alone. untouched: started and
-// never clicked. no-hits: clicked, popped nothing. hidden: the game window was hidden mid-run.
-export const OUTCOMES = ['saved', 'unnamed', 'untouched', 'no-hits', 'hidden'];
+// never clicked. no-hits: clicked, popped nothing. hidden/resized: the play surface changed mid-run.
+export const OUTCOMES = ['saved', 'unnamed', 'untouched', 'no-hits', 'hidden', 'resized'];
 const memory = new Map(); // per storage key: what this tab holds, also when storage is blocked
 
 const whole = v => Number.isSafeInteger(v) && v >= 0;
@@ -88,7 +88,7 @@ export const Turns = {
     const played = turns.filter(t => t.out === 'saved' || t.out === 'unnamed');
     const value = {
       started: turns.length, saved: count('saved'), unnamed: count('unnamed'), untouched: count('untouched'),
-      noHits: count('no-hits'), hidden: count('hidden'), played: played.length,
+      noHits: count('no-hits'), hidden: count('hidden'), resized: count('resized'), played: played.length,
       medianReady: median(played.map(t => t.ready)),
       medianResult: median(turns.filter(t => t.result > 0).map(t => t.result)),
       again: turns.filter(t => t.again).length, repeat: turns.filter(t => t.repeat).length,
@@ -114,3 +114,4 @@ export const Turns = {
     this._sum = null;
   }
 };
+

@@ -4,7 +4,7 @@
 import { Store, Relay, onChange, today } from './store.js';
 import { Turns } from './turns.js';
 import { qrMatrix } from './qr.js';
-import { ANON, cleanSky } from './rules.js';
+import { ANON, cleanSky, RULESET } from './rules.js';
 import { BUILD, HOME } from './build.js';
 
 const $ = id => document.getElementById(id);
@@ -13,6 +13,10 @@ if (params.has('soak')) { Store.ns = '.soak'; Turns.ns = '.soak'; }
 const STAFF = params.has('staff'); // board.html?staff adds the tools that change the board
 const NO_QR = params.has('noqr');  // board.html?noqr hides the warm-up code
 const SKY = cleanSky(params.get('sky')); // only when the stations were opened with the same &sky=
+const context = () => ({ sky: SKY || today(), rules: RULESET });
+const matches = entry => !!entry && entry.sky === context().sky && entry.rules === RULESET
+  && (!entry.day || entry.day === today());
+Relay.context = context;
 const STAFF_KEY = 'skyflick.staffKey';
 const PHASE = ['FLICK', 'TRACK', 'STORM'];
 const rows = new Map(); // row elements by score id, kept so a row can slide when the order changes
@@ -26,11 +30,11 @@ if (STAFF) { document.body.classList.add('staff'); $('staff-tools').hidden = fal
 // A run that is racing today's ghosts sits where its pace would finish, so its row moves both ways.
 function liveRank(day) {
   const onPace = !run.end && run.place > 0;
-  return { onPace, rank: onPace ? Math.min(run.place, Store.countDay(day) + 1) : Store.rankFor(run.score, day) };
+  return { onPace, rank: onPace ? Math.min(run.place, Store.countDay(day, context()) + 1) : Store.rankFor(run.score, day, context()) };
 }
 function models() {
   const day = today();
-  const list = Store.top(day, 10).map((e, i) => ({ id: e.id, rank: i + 1, name: e.name, score: e.score, small: e.acc + '% / ' + (e.rt ? e.rt + ' ms' : '-') }));
+  const list = Store.top(day, 10, context()).map((e, i) => ({ id: e.id, rank: i + 1, name: e.name, score: e.score, small: e.acc + '% / ' + (e.rt ? e.rt + ' ms' : '-') }));
   if (!run) return list;
   const { onPace, rank } = liveRank(day);
   const small = run.end ? 'entering initials' : run.phase < 0 ? 'get ready' : (onPace ? 'on pace / ' : '') + PHASE[run.phase] + ' / x' + run.mult;
@@ -74,7 +78,7 @@ function paint(list) {
   if (!list.length) {
     rows.clear();
     const li = document.createElement('li');
-    li.className = 'empty'; li.textContent = 'No flights yet today. Be the first pilot.';
+    li.className = 'empty'; li.textContent = 'No flights on this sky today. Be the first pilot.';
     el.replaceChildren(li);
     return;
   }
@@ -115,16 +119,16 @@ function card() {
     if (chasing) {
       // Two lanes: the rival's score at this moment of its own run, and the pilot's score now.
       const rivalAt = Math.max(0, run.ahead ? run.score - run.gap : run.score + run.gap), longest = Math.max(1, rivalAt, run.score);
-      $('cname').textContent = run.rival;
+      $('cname').textContent = run.rival + (run.model ? ' (MODEL)' : '');
       $('cbar').style.width = (100 * rivalAt / longest) + '%';
       $('ybar').style.width = (100 * run.score / longest) + '%';
       if (onPace) stats = num(run.gap) + (run.ahead ? ' clear of ' : ' behind ') + run.rival + ' / ' + Math.ceil(run.left) + ' s left';
     }
-    $('lstats').textContent = stats;
+    $('lstats').textContent = (chasing && run.model ? 'Model pace / ' : '') + stats;
     return;
   }
   $('ltitle').textContent = 'LATEST FLIGHT';
-  const l = Store.top(day, Infinity).reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
+  const l = Store.top(day, Infinity, context()).reduce((a, b) => (!a || b.ts > a.ts ? b : a), null);
   latestId = l ? l.id : null;
   $('remove-latest').disabled = !l;
   $('lname').textContent = l ? l.name + '  #' + Store.rankOf(l) : '---';
@@ -132,15 +136,15 @@ function card() {
   $('lstats').textContent = l ? l.acc + '% accuracy, ' + (l.rt ? l.rt + ' ms flick' : 'no flick time') + ', x' + l.combo + ' combo' : '';
 }
 
-// ----- warm-up code: the same sky on a phone, racing the best run so far -----
+// ----- warm-up code: this sky on a phone, with the best score as a model pace -----
 // The link carries the sky and the best score only, which keeps the code coarse enough to scan
 // from the line. The phone needs its own connection; the booth does not.
 function warmUp() {
   const box = $('home');
   if (STAFF || NO_QR) { box.hidden = true; return; }
-  const ace = Store.top(today(), 1)[0];
-  const link = HOME + '?sky=' + (SKY || today()) + (ace ? '&beat=' + ace.score + (ace.name === ANON ? '' : '&by=' + ace.name) : '');
-  $('hometext').textContent = ace ? 'Scan to race today\'s best run on your phone, on the same sky.' : 'Scan to fly today\'s sky on your phone before your turn.';
+  const ace = Store.top(today(), 1, context())[0];
+  const link = HOME + '?sky=' + context().sky + '&rules=' + RULESET + (ace ? '&beat=' + ace.score + (ace.name === ANON ? '' : '&by=' + ace.name) : '');
+  $('hometext').textContent = ace ? 'Scan to chase today\'s top score on your phone. Same sky, model pace.' : 'Scan to try this sky on your phone before your turn.';
   if (link === qrLink) return;
   qrLink = link;
   const grid = qrMatrix(link, 'L');
@@ -164,14 +168,15 @@ function turnLog() {
 }
 
 function render() {
+  if (run && !matches(run)) { run = null; clearTimeout(runTimer); }
   paint(models());
   card();
   warmUp();
-  const st = Store.dayStats();
+  const st = Store.dayStats(today(), context());
   $('runs').textContent = st.runs;
   $('bestrt').textContent = st.bestRt ? st.bestRt + ' ms' : '-';
   $('avgacc').textContent = st.runs ? st.avgAcc + '%' : '-';
-  $('date').textContent = "TODAY'S TOP PILOTS  /  " + new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  $('date').textContent = "TODAY'S TOP PILOTS  /  SKY " + context().sky;
   footer();
 }
 
@@ -184,11 +189,14 @@ function flash(id) {
 }
 
 function onLive(msg) {
+  // A challenge or a second named sky must not interrupt this board's local race.
+  if (!matches(msg)) return;
   clearTimeout(runTimer);
   if (msg.off) run = null;
   else if (msg.end) { if (run) { run.end = true; run.score = msg.score; } }
   else {
     run = {
+      sky: msg.sky, rules: msg.rules, day: msg.day || today(), model: !!msg.model,
       score: msg.score, left: msg.left, run: msg.run || 45, phase: msg.phase, combo: msg.combo, mult: msg.mult, end: false,
       place: Number.isSafeInteger(msg.place) ? msg.place : 0, rival: typeof msg.rival === 'string' ? msg.rival.slice(0, 8) : '',
       ahead: !!msg.ahead, gap: Number.isFinite(msg.gap) ? Math.max(0, Math.round(msg.gap)) : 0
@@ -202,7 +210,7 @@ function onLive(msg) {
 onChange(msg => {
   if (!msg) return;
   if (msg.type === 'live') { if (msg.ns === Store.ns) onLive(msg); return; }
-  if ((msg.type === 'score' || msg.type === 'sync') && msg.ns === Store.ns) {
+  if ((msg.type === 'score' || msg.type === 'sync') && msg.ns === Store.ns && matches(msg.entry)) {
     if (msg.type === 'score') { run = null; clearTimeout(runTimer); } // the flight has landed on the board
     flash(msg.entry.id);
   }
@@ -243,7 +251,7 @@ async function removeScore(id) {
   if (await onRelay('id=' + encodeURIComponent(id))) { Store.remove(id); render(); }
 }
 async function resetDay() {
-  if (!confirm('Clear today\'s leaderboard on every screen?')) return;
+  if (!confirm('Clear ALL skies and rules versions for today on every screen? Export CSV first if you need these scores.')) return;
   if (await onRelay('day=' + today())) {
     if (Relay.expected) await Relay.pull();
     else Store.clearDay();
@@ -273,13 +281,13 @@ function footer() {
   if (Relay.queued) where += ' ' + Relay.queued + ' waiting to upload.';
   if (Relay.needsKey) where += ' Station key needed.';
   if (Relay.lastError) where += ' ' + Relay.lastError;
-  $('foot').textContent = (STAFF ? 'STAFF / ' : '') + where + (STAFF ? ' / build ' + BUILD : '');
+  $('foot').textContent = (STAFF ? 'STAFF / ' : '') + where + (STAFF ? ' / build ' + BUILD + ' / rules ' + RULESET : '');
 }
 
 Relay.detect().then(() => {
   footer();
   if (!Relay.expected) return;
-  Relay.listen(m => { if (m.type === 'score') flash(m.entry.id); render(); });
+  Relay.listen(m => { if (m.type === 'score' && matches(m.entry)) flash(m.entry.id); render(); });
 });
 footer();
 setInterval(footer, 1000);
@@ -291,3 +299,4 @@ turnLog();
 if ('serviceWorker' in navigator && window.isSecureContext && !params.has('soak')) {
   navigator.serviceWorker.register('sw.js?v=' + encodeURIComponent(BUILD), { type: 'module', updateViaCache: 'none' }).catch(() => {});
 }
+
