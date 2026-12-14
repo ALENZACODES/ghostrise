@@ -2,7 +2,7 @@
 
 # SKYFLICK
 
-**A 45-second flick drill for fans in the Cloud9 booth line.** Pop happy clouds, grab gold comets and avoid storms. Every fan flies the same sky that day and races the ghosts of the pilots who flew it before them. Every saved score also lifts the climb, one altitude the whole booth shares, so a fan who will never reach the top ten still moves something. A second screen shows the chase and the climb to the people waiting.
+**A 45-second flick drill for fans in the Cloud9 booth line.** Pop happy clouds, grab gold comets and avoid storms. Every fan flies the same sky that day and races the ghosts of the pilots who flew it before them. Saved points also contribute to the climb, one shared altitude that includes scores outside the top ten. A second screen shows the chase and the climb to the people waiting.
 
 | Try it | Link |
 | --- | --- |
@@ -11,11 +11,11 @@
 | Second screen | https://alenza.dev/skyflick/board.html |
 | Event setup | [BOOTH.md](BOOTH.md) |
 
-Built for Category 3 (Event Mini Game) of the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026. This checkout is build **2026.12.14-7**, using the `sky-v2` course rules. Check the build shown on the booth title screen when comparing the hosted game with this checkout.
+Built for Category 3 (Event Mini Game) of the Cloud9 x JetBrains: Sky's The Limit Hackathon 2026. This checkout is build **2026.12.14-8**, using the `sky-v2` course rules. Check the build shown on the booth title screen when comparing the hosted game with this checkout.
 
 <p align="center"><img src="media/skyflick.gif" alt="A scripted run showing the three phases, initials entry and results" width="80%"></p>
 
-The picture and animation were rendered from build 2026.12.14-7 by `tools/make_media.py` with a scripted player named BOT. They are demonstrations, not player-test evidence.
+The picture and animation were rendered from build 2026.12.14-7 by `tools/make_media.py` with a scripted player named BOT. They document that build and remain demonstrations, not player-test evidence.
 
 ## How to play
 
@@ -49,7 +49,7 @@ The shared course and the ghost race are built around a line of people playing o
 - One line under the score names the place, the next pilot ahead and the gap. A short tone plays on each new best place, and a different one when the run moves onto pace for first.
 - A place is first called three seconds into the run. A ghost level with you stays ahead. The race uses the field captured at the start; scores arriving or being removed during play can change the saved board rank.
 - On an empty board Nim, the host, sets a pace to the Jet Stream threshold (8,000 points), so the first pilot of the day still has someone to beat. Nim is never written to a leaderboard.
-- The results name the next target, for example the pilot just ahead and by how much. That is the reason to queue again.
+- The results name the next target and the gap, with equal scores called a tie. This gives the next run a specific target.
 
 The CHALLENGE button copies a link that carries the run's sky, rules version and sampled pace. A compatible game can race that pace. A recorded link from another rules version does not enter a race as if it used the current course. Booth mode draws the link as a code on the results screen, and the second screen shows a warm-up code for the line. The codes are drawn by the game's own encoder and need no connection to display. A phone that scans one needs its own connection, and phone scores do not join the booth board.
 
@@ -60,11 +60,11 @@ What this does and does not claim:
 - The relay now preserves valid recorded pace. Missing, malformed or inconsistent pace uses a steady model to the score instead. The warm-up code and `?beat=` links are explicitly score targets using that model, rather than a recorded flight.
 - Context tags and field validation do not prove that a score was earned. A controlled booth, matching stations and staff oversight remain necessary for a prize competition.
 
-## The climb: every flight lifts the booth
+## The climb: a shared goal beside the ranking
 
-A leaderboard gives ten fans a reason to queue again. The climb is for everyone else in the line.
+A top-ten board shows ten scores, which can include several flights from one person. The climb also gives points below that list a visible contribution.
 
-Every saved score of the day on this sky and rules adds to one altitude. Layers sit at 50,000 and at every doubling after it.
+The climb adds up today's retained scores on this sky and rules. Layers sit at 50,000 and at every doubling after it.
 
 | Layer | Reached at |
 | --- | --- |
@@ -76,17 +76,17 @@ Every saved score of the day on this sky and rules adds to one altitude. Layers 
 | MOON | 1,600,000 |
 | DEEP SKY 1, 2, 3 and on | 3,200,000 and every doubling after it |
 
-The first layer comes within a handful of flights. Each later one takes as long as all the earlier ones together, and there is always another above. The doubling is meant to give a quiet booth its early layers and a busy booth its late ones without staff setting a target.
+The first layer needs 50,000 points. After each layer, reaching the next needs as many additional points as the threshold just reached. The number of flights and the time this takes depend on the scores and booth traffic. The thresholds are design choices to observe in the player trial.
 
-- **On the second screen** a card shows the altitude, the next layer and a bar toward it. A flight in the air appears as a pink segment on top of the banked part, so the line can see a layer coming before the score is saved. When a saved flight reaches a layer, the card pulses and names the initials that took the booth there.
-- **On a booth station** the title screen carries one line and a thin bar. The results add one line: this flight's lift and the distance to the next layer, or the layer this flight reached, with a sound of its own.
-- **Nothing is stored for it.** The climb is worked out from the day's scores each time it is shown. A score that staff remove takes its lift with it. With a relay, each station and board adds up the finished scores it has synchronized.
+- **On the second screen** a card shows the altitude, the next layer and a bar toward it. A flight in the air appears as a pink segment on top of the banked part, so the line can see a layer coming before the score is saved. At the 2,000-score limit the card labels that segment as a preview: the retained list after saving decides whether the layer is reached. When a saved flight reaches a layer, the card pulses and names the initials that took the booth there.
+- **On a booth station** the title screen carries one line and a thin bar. The results show the change in the retained climb and the distance to the next layer. A layer crossed by that change has a sound of its own. At the storage limit, records can leave the sum during a save, so the change can be smaller than the flight's score or negative.
+- **Nothing is stored for it.** The climb is worked out from the day's retained scores each time it is shown. A score that staff remove takes its lift with it. With a relay, each station and board adds up the finished scores it has synchronized and retained.
 
 What this does and does not claim:
 
 - The step, the doubling and the layer names are design choices in `js/rules.js`, like the title thresholds. Nobody has yet watched whether a line cares about them. That is a question for the player trial.
 - The pilot named for a layer is the one whose saved flight crossed it, by the clock of the browser that saved it. It is a moment on the board, not a ranking. With several stations it depends on their clocks.
-- The climb adds up the scores a browser holds, at most 2,000. A booth that passes that number in one day will see its oldest low scores leave the sum.
+- The browser holds at most 2,000 scores across dates and courses. At that limit, saving a new score can remove another retained score. The climb follows the retained list and can fall when records leave it.
 - Outside booth mode the game does not show the climb. A phone at home is not lifting a booth.
 
 ## Flight report
@@ -101,7 +101,7 @@ The three phases are three different jobs, so the results read them separately.
 
 Under the pips come accuracy, best combo, targets hit and fastest flick for the whole run, then one tip that names the weakest measured phase. A phase that was never reached is distinguished from a phase reached without a shot. The cut-offs are design choices in `js/rules.js`, like the title thresholds. They describe this run on this device. They are not a measured skill standard.
 
-**Coming back.** When initials are saved again on the same day, sky and rules, the results add one line under the numbers, for example `FLIGHT 2 AS JET: +1,240 ON THE LAST ONE. FLICK 38 MS QUICKER.` It compares this flight with the last one saved under those initials on this browser's board. Initials are not identity, so the line says "as JET", and two fans who share initials will see each other's flights. It is a reading of two runs on one device, not a measured training effect.
+**Coming back.** When initials are saved again on the same day, sky and rules, the results add one line under the numbers, for example `FLIGHT 2 AS JET: +1,240 ON THE LAST ONE. FLICK 38 MS QUICKER.` It compares this flight with the last retained flight under those initials on this browser's board. Initials are not identity, so the line says "as JET", and two fans who share initials will see each other's flights. Synchronized records can also come from different stations. The comparison does not identify a person or device, and it establishes no training effect.
 
 ## The booth loop
 
@@ -111,20 +111,20 @@ Under the pips come accuracy, best combo, targets hit and fastest flick for the 
 | Give the turn stakes | Today's pilots on the same sky and rules are the race field. The countdown says how many, and the HUD names the one to chase. |
 | Hand the station to the next fan | NEXT PILOT starts a new booth run with empty initials. An idle results screen returns to the title after 20 seconds. |
 | Handle a walk-away | An untouched run returns to the title after eight seconds of play. After a player has clicked, ten seconds without input ends the run. An idle initials screen saves as `???` after 30 seconds. |
-| Keep a rushed click on the right screen | Initials and results ignore input for their first 0.6 seconds, so the last shot or a double-click cannot skip the result. |
-| Give every fan a stake, not only the top ten | Every saved score lifts the climb. The results say what this flight added and how far the next layer is. |
+| Keep a rushed input on the right screen | Initials and results ignore input for their first 0.6 seconds. Repeated Enter events from a held key cannot save or start another turn. |
+| Include scores outside the top ten | Retained scores contribute to the climb. The results show its change after a save and how far the next layer is. |
 | Tell a returning fan what changed | A flight under initials already on today's board is compared with the last one: points up or down, flick quicker or slower. |
 | Show the line what is happening | A second window shows the top scores, the current run on the same browser profile, its place on pace, a two-lane chase against the pilot it is closest to and the climb, with the flight in the air as a segment of its own. |
 | Send the fan home with something | The results code carries the sky, rules and sampled pace to a compatible hosted game. Staff can hide it with `&noqr`. |
-| Know how the booth is doing | Each turn is logged with its outcome and its time from the start action to a free station. The booth title and the staff screen show turns today and the median turn. The staff screen adds what that median means for an hour, and exports the log and a plain-text day report. |
+| Know how the booth is doing | Completed turns are logged with their outcome and time from the start action to a free station. The staff screen shows the counts, the median played turn and an estimated hourly pace, and exports the log and a plain-text day report. |
 | Moderate the public board | Initials pass through a small word filter. Staff can remove a score the filter misses, clear a day and export CSV. |
 | Recover after a connection problem | Relay stations queue unconfirmed scores and retry. The title screen reports connection, queue and storage problems. |
 
 These are implemented behaviours. First-turn comprehension, staff workload and voluntary replays still need to be observed with people. The turn log now measures the timings that [the player-trial sheet](docs/PLAYER_TRIAL.md) asks for, so an observer can watch people instead of a stopwatch. It does not turn a bot run into an audience claim.
 
-**Turn log:** it holds the start time, the outcome (saved, unnamed, untouched, no-hits, hidden or resized), seconds to the result screen, seconds until the station was free, the score, whether the next turn started straight from the results screen and whether the initials matched the save before. That last flag is a hint of a replay, not proof of one. The log stores no initials. It belongs to one play window and stays in that browser until staff export it.
+**Turn log:** a row is written when the station is released. It holds the start time, the outcome (saved, unnamed, untouched, no-hits, hidden or resized), seconds to the result screen, seconds until the station was free, the score, whether the next turn started straight from the results screen and whether the initials matched the save before. `saved` means a confirmed save, including blank or filtered initials; `unnamed` means the initials screen timed out and saved automatically. The repeat flag is a hint of a replay, not proof of one. The log stores no initials and retains at most 4,000 completed turns across dates and courses. An active turn, or a turn lost when its browser closes, has no completed row.
 
-**Day report:** EXPORT DAY REPORT on the staff screen writes one text file for whoever has to say how the booth did. It holds turns by outcome, the median turn and what that pace means for an hour at one station, the busiest hour, starts straight from a results screen, flights on the board, the best and median score, how many initials flew more than once and how their latest flight compared with their first, and the climb with the initials that reached each layer. It reports counts from one browser: the turn log of the play window in that profile and the scores that screen holds. It draws no conclusions from them, and a report made from a scripted run describes a script.
+**Day report:** EXPORT DAY REPORT writes one text file with two explicit scopes. The station section counts retained, completed turns for the day across all skies and rules. It includes outcomes, the median played turn, the busiest hour by start time and handoffs straight from a results screen. Its estimated turns per hour divides an hour by that median and assumes continuous play with no gaps; it is not observed throughput. The board section uses retained scores for the selected day, sky and rules, including scores synchronized from other stations. It lists score statistics, repeated-initials comparisons and the climb with the initials that reached each layer. The report states the storage limits. These are record counts, and a report from scripted play describes the script.
 
 ## The second screen
 
@@ -136,7 +136,7 @@ A call to action and the day's flight count and fastest flick take whatever room
 
 The Java relay shares **finished scores and their recorded pace** across different machines. The in-progress live row and the chase follow the game on the same browser profile as the board. They do not follow every remote station.
 
-`board.html?staff` adds buttons to export CSV, export the turn log, export the day report, clear all skies today, remove displayed scores or remove the latest result even when it is outside the top ten. **CLEAR ALL SKIES TODAY** and Shift+R remove all retained sky and rules groups for that date, not just the displayed course. E exports scores. The staff view replaces the warm-up code with six numbers from the turn log of the play window in that profile: turns today, the median turn, turns in the last 60 minutes, turns an hour at that median, starts straight from a results screen and turns released without a score. Score exports include all retained contexts for the date, with sky and rules columns; older untagged records have blank values. The title and results screens show as many leaderboard rows as fit, while the dedicated board has room for ten. The board's stored-score count is subject to the browser's 2,000-record cap.
+`board.html?staff` adds buttons to export CSV, export the turn log, export the day report, clear all skies today, remove displayed scores or remove the latest result even when it is outside the top ten. **CLEAR ALL SKIES TODAY** and Shift+R remove all retained sky and rules groups for that date, not just the displayed course. E exports scores. The staff view replaces the warm-up code with six numbers from the local turn log: completed turns today, the median played turn, completed turns started in the last 60 minutes, estimated turns an hour at that median, handoffs straight from a results screen and turns released without a score. Those counts include every sky and rules group at this station. Score exports include all retained contexts for the date, with sky and rules columns; older untagged records have blank values. The title and results screens show as many leaderboard rows as fit, while the dedicated board has room for ten. The board's stored-score count is subject to the browser's 2,000-record cap.
 
 ## Run locally
 
@@ -200,7 +200,7 @@ The relay validates score fields, filters initials, recognizes retries, limits r
 | IntelliJ IDEA | The committed `.idea/` files and `skyflick.iml` define Java 21 source and test roots, code style, the Booth inspection profile and the Booth Relay, Relay Tests and Game (local) run configurations. |
 | Qodana Community for JVM | The recorded baseline runs used IntelliJ inspections on the Java relay. The history reports three findings in run 1, zero in run 2, one ignored-write-result finding in run 3, zero in run 4, zero in run 5, zero in run 6 and zero in run 7 on build 2026.12.14-6. Those findings prompted work on stalled-board reporting, shutdown and score writes. [The run history](docs/qodana/README.md) identifies the commands and tool versions. |
 
-Run 7 inspected the Java relay in build 2026.12.14-6, which changes the relay's score format, with the strict settings in `qodana.yaml` and reported 0 problems. Build 2026.12.14-7 changes no Java source, so run 7 is still the scan of the relay in this checkout. The Qodana workflow skips with a notice while no project token is set. Those JVM inspections do not analyse the JavaScript game.
+Run 7 inspected the Java relay in build 2026.12.14-6, which changed the relay's score format, with the strict settings in `qodana.yaml` and reported 0 problems. Builds 2026.12.14-7 and 2026.12.14-8 change no Java source, so run 7 is still the scan of the relay in this checkout. The Qodana workflow skips with a notice while no project token is set. Those JVM inspections do not analyse the JavaScript game.
 
 ## Verification
 
@@ -210,7 +210,20 @@ One of those tests is a booth day on a stepped clock. The bot that `tools/soak.p
 
 The relay uses plain Java tests: compile `server/src` and `server/test` with `javac`, then run `java -cp out/main:out/test dev.skyflick.relay.RelayTest` (the Relay Tests run configuration does the same). Add `--no-server` for checks that do not open a listening socket; that subset does not test HTTP or live network delivery. `tools/booth_checks.py` drives a real browser through the booth, race, climb, board and relay cases. `.github/workflows/tests.yml` is configured to run those suites on pushes and pull requests.
 
-Results for build 2026.12.14-7 (Dec 14 2026). This build changes JavaScript, the leaderboard page and its styles. It changes no Java source.
+Build 2026.12.14-8 fixes held-key handoffs, tie labels, the climb's change when a save removes older records, and the scope of staff counts and reports. Its regression cases cover those behaviours. It retains `sky-v2` and the unchanged Java relay. Results for build 2026.12.14-8 (Dec 14 2026):
+
+| Build 2026.12.14-8 | Result |
+| --- | --- |
+| Node checks (`SKYFLICK_DAY_HOURS=8 node --test`, Node v24.22.3) | 197 passed, 0 failed. |
+| Booth day within that suite, eight simulated hours | 587 flights started, 519 saved scores, 67 walk-aways, 44 abandoned initials screens, 86 double-clicks on SAVE SCORE, 70 idle resets, 0 faults, median played turn 49 s. Drawing and sound were replaced by test doubles. |
+| Java relay checks, full suite including HTTP and live events (`javac --release 21 -Xlint:all -Werror`) | 92 passed. The Java sources are unchanged since build 6. |
+| Browser booth checks (`tools/booth_checks.py` against a web server and a running relay, including the offline and relay checks) | 82 passed, 0 failed. |
+| Qodana Community for JVM | No new run. The Java sources are unchanged, so run 7 is the latest scan. |
+| Scripted 10-minute soak, booth mode, 1920x1080 window, 2,000 scores on this sky's board (so 2,000 ghosts in each race) | 14 flights started, 11 saved, 0 faults, 0 script errors, 49.8 average frames per second (median frame 17 ms, 95th percentile 33 ms, 5.2% of frames over 33 ms), heap after collection 1.3 to 3.4 MB. Headless Chrome with no GPU, so every frame was drawn in software at full HD. |
+
+[Complete build 8 Node output](docs/checks/2026-12-14-node-build8.txt) includes every test and the stepped-clock result.
+
+Recorded results for build 2026.12.14-7, commit `1602bb7` (Dec 14 2026). That build changed JavaScript, the leaderboard page and its styles, with no Java source changes.
 
 | Build 2026.12.14-7 | Result |
 | --- | --- |
@@ -257,7 +270,7 @@ The build 5 soak shared the machine with a media render for part of its run. Bot
 | Browser booth checks | 47 passed. |
 | Earlier scripted 30-minute soak, build 2026.12.14-2 | 36 flights started, zero reported faults and errors, 59.9 average frames per second in headless Chrome. |
 
-The soak used a separate test leaderboard holding 2,000 generated records. Its raw output and machine details are in [docs/soak](docs/soak/). It tests repeated software use; it provides no player opinions or full-event reliability measurement. It predates the ghost race; the 10-minute run above covers that.
+The earlier 30-minute soak used a separate test leaderboard holding 2,000 generated records. Its raw output and machine details are in [docs/soak](docs/soak/). It tests repeated software use; it provides no player opinions or full-event reliability measurement. It predates the ghost race; the later 10-minute runs cover that.
 
 With a local server running, use `python3 tools/soak.py http://localhost:8000 --minutes 480 --out docs/soak/headless-480min.json` for the longer unattended check. For visible play on the actual booth PC, use `python3 tools/soak.py http://localhost:8000 --headed --minutes 60 --out docs/soak/booth-pc-60min.json`. Those are instructions for future runs, not results. Record the actual duration, build, hardware and failures before changing the evidence table.
 

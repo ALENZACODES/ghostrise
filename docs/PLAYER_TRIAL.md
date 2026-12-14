@@ -1,6 +1,6 @@
 # SKYFLICK player trial
 
-**Status: blank protocol. No player results are recorded here.** This sheet is prepared for build 2026.12.14-7 and the `sky-v2` rules. Use it with people on the intended booth hardware. The README keeps earlier scripted results labeled by build; they are not observations of players using this version.
+**Status: blank protocol. No player results are recorded here.** This sheet is prepared for build 2026.12.14-8 and the `sky-v2` rules. Use it with people on the intended booth hardware. The README keeps earlier scripted results labeled by build; they are not observations of players using this version.
 
 ## What to find out
 
@@ -10,11 +10,13 @@ Decide who to invite and when before collecting observations. Record everyone wh
 
 ## What the station records for you
 
-From build 2026.12.14-5 the play station keeps a turn log. For every turn it stores the start time, the outcome (saved, unnamed, untouched, no-hits, hidden or resized), seconds to the result screen, seconds until the station was free, the score, whether the next turn started straight from the results screen and whether the initials matched the save before. Export it from `board.html?staff` with **Export turns** at the end of the session and keep the file with this sheet.
+From build 2026.12.14-5 the play station keeps a turn log. When a turn finishes its handoff or returns to the title, the log stores the start time, the outcome (saved, unnamed, untouched, no-hits, hidden or resized), seconds to the result screen, seconds until the station was free, the score, whether the next turn started straight from the results screen and whether the initials matched the save before. `saved` means confirmed, including blank or filtered initials; `unnamed` means saved after the initials screen timed out. Export the log from `board.html?staff` with **Export turns** after the final handoff and keep the file with this sheet. Record unfinished turns and abrupt browser closures separately, including whether a completed log row was written.
 
-From build 2026.12.14-7, **Export day report** on the same screen writes the counts as one text file: turns by outcome, the median turn and what it means for an hour, the busiest hour, flights on the board, initials that flew more than once and how their latest flight compared with their first, and the climb. Keep that file with this sheet too. It fills the rows of the last table that a station can count on its own.
+From build 2026.12.14-7, **Export day report** writes these counts as one text file. Build 8 labels their scope: the station section includes completed turns for the day across all skies and rules, while scores, repeated-initials comparisons and the climb use the selected course's retained records. Relay scores can come from other stations. The hourly pace is an estimate from the median played turn assuming continuous play with no gaps. Keep the report with this sheet, and record actual turn counts over the observed time alongside that estimate.
 
-That leaves the observer free to watch people. Match rows by start time. The log cannot see who is a first-time player, what help was given, or whether two turns with the same initials were the same person, so those stay on paper. The displayed median covers played turns; report abandoned and interrupted outcomes separately as well.
+The browser retains up to 4,000 turns and 2,000 scores across dates and courses. Use start times and the setup record to separate trial turns from other play that day; the report does not isolate a trial session automatically. Export during longer sessions if older records could leave those lists.
+
+That leaves the observer free to watch people. Match rows by start time. The log cannot see who is a first-time player, what help was given, or whether two turns with the same initials were the same person on the same device, so those stay on paper. The displayed median covers completed played turns that produced a saved score; report abandoned and interrupted outcomes separately as well.
 
 ## Setup record
 
@@ -56,7 +58,7 @@ Record an incident when it happens. Keep deliberate walk-away, disconnect and re
 | | | | | | | |
 | | | | | | | |
 
-For deliberate setup exercises, confirm that a different sky does not inherit the first course's scores or live row, while CSV still contains retained records from both. Confirm that the initial fullscreen transition completes during the countdown, and a later play-field resize cancels the active run. Check that staff understand CLEAR ALL SKIES TODAY affects every course for the date. Record outcomes of these exercises separately from ordinary turns.
+For deliberate setup exercises, confirm that a different sky does not inherit the first course's scores or live row, while CSV still contains retained records from both. The station turn log should continue to include completed turns from both skies, as its label says. Confirm that the initial fullscreen transition completes during the countdown, and a later play-field resize cancels the active run. Hold Enter while saving and check that the results stay until a fresh action or idle timeout. Check that staff understand CLEAR ALL SKIES TODAY affects every course for the date. Record outcomes of these exercises separately from ordinary turns.
 
 Watch the second screen from where someone would wait. Note whether they can tell who is playing, where the score ranks, who is being chased and when a run has finished. Note whether anyone reads the climb card: the altitude, the next layer and the pink segment for the flight in the air. Write down what people say when a layer is reached, or that nobody reacted. If a fan saves the same initials twice, note whether they read the line that compares the two flights and whether it was really the same person. Record scan success for both code types, the phone and distance. Check whether the phone accepts the recorded link's course rules. Ask whether the warm-up screen makes clear that its ghost is a model-pace score target. Check that different people start with empty initials. For a relay, note pending-score messages and confirm saved results on the remote board.
 
@@ -69,8 +71,8 @@ Watch the second screen from where someone would wait. Note whether they can tel
 | Turns needing staff help | |
 | Turn log: turns by outcome, median and range of seconds until the station was free | |
 | People who voluntarily chose another turn (observed), and turns the log flags with repeated initials | |
-| Day report: turns an hour at the median turn, and the busiest hour | |
-| Day report: initials with more than one flight, and how many of them beat their first flight. State how many of those you saw to be the same person | |
+| Day report: estimated turns an hour at the median with no gaps; actual turns counted over the observation period; busiest hour by start time | |
+| Day report: initials with more than one retained flight, and how many beat their first retained flight. State how many you observed to be the same person on matching hardware | |
 | Players who could say who they were racing | |
 | Players and people waiting who could say what the climb is, and layers reached during the session | |
 | Codes scanned: attempts and successes by type, phone and distance | |
@@ -79,5 +81,5 @@ Watch the second screen from where someone would wait. Note whether they can tel
 | Total observed time on the stated setup | |
 | Changes made after this trial | |
 
-Keep missing observations marked as missing. Describe the sample, setting and hardware next to any number used in the submission. A small trial can show usability on that setup; it does not establish esports skill improvement or performance across a full event. A returning pilot's better second flight is practice on this game on this device, and should be reported as that. Preserve the empty fields until the trial actually happens.
+Keep missing observations marked as missing. Describe the sample, setting and hardware next to any number used in the submission. A small trial can show usability on that setup; it does not establish esports skill improvement or performance across a full event. Describe a better second score as the observed change between those runs, with whether the person and hardware matched. Preserve the empty fields until the trial actually happens.
 
