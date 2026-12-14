@@ -51,6 +51,14 @@ test('the leaderboard screen has every element its script fills in', () => {
   for (const m of js.matchAll(/\$\('([\w-]+)'\)/g)) assert.ok(html.includes('id="' + m[1] + '"'), 'board.html has no #' + m[1]);
 });
 
+test('the booth guide names every staff button the way the leaderboard page labels it', () => {
+  const nav = read('board.html').match(/<nav id="staff-tools"[^>]*>([\s\S]*?)<\/nav>/)[1];
+  const labels = [...nav.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(m => m[1].trim());
+  assert.equal(labels.length, 5);
+  const guide = read('BOOTH.md');
+  for (const label of labels) assert.ok(guide.includes('**' + label + '**'), 'BOOTH.md does not name the ' + label + ' button');
+});
+
 test('the relay serves exactly the folders and files the game is made of', () => {
   const java = read('server/src/dev/skyflick/relay/Relay.java');
   const list = name => [...java.match(new RegExp(name + ' = Set\\.of\\(([^)]*)\\)'))[1].matchAll(/"([^"]+)"/g)].map(m => m[1]).sort();

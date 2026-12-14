@@ -244,6 +244,67 @@ test('holding Backspace still lets a pilot correct initials', () => {
   assert.equal(g.scores[0].name, 'KAT');
 });
 
+test('taps during the countdown are not shots, so an accidental double tap still frees the station', () => {
+  const g = game();
+  g.tick(16);
+  g.pointer(640, 300);               // the tap that starts the turn
+  assert.equal(g.k.state, 'play');
+  g.tick(300);
+  g.pointer(640, 300);               // the second half of a double tap lands in the countdown
+  g.tick(1000);
+  g.pointer(200, 400);               // and one more before GO
+  assert.equal(g.k.g.shots, 0, 'nothing is counted before the run begins');
+  g.tick(1101);                      // GO
+  assert.equal(g.k.state, 'play');
+  g.tick(8100);                      // nobody plays
+  assert.equal(g.k.state, 'attract');
+  assert.equal(g.scores.length, 0);
+  assert.deepEqual(g.turns.all().map(turn => [turn.out, turn.score, turn.again]), [['untouched', 0, false]]);
+});
+
+test('a booth station gives fans no sound control; outside booth mode the M key and a button toggle it', () => {
+  const booth = game();
+  booth.tick(16);
+  assert.equal(booth.k.buttons.some(b => b.label.startsWith('SND')), false, 'no sound button on the booth title');
+  for (const key of ['m', 'M']) booth.key(key);
+  assert.equal(booth.sounds.includes('setMuted'), false, 'the M key does nothing on a booth title');
+  booth.finishByIdle();
+  assert.equal(booth.k.buttons.some(b => b.label.startsWith('SND')), false, 'no sound button beside the initials');
+  booth.key('m');
+  assert.equal(booth.k.initials.trim(), 'M', 'on the initials screen M is a letter');
+  booth.press('SAVE SCORE');
+  booth.tick(700);
+  assert.equal(booth.k.buttons.some(b => b.label.startsWith('SND')), false, 'no sound button on the booth results');
+  booth.key('M');
+  assert.equal(booth.sounds.includes('setMuted'), false);
+  assert.equal(booth.k.state, 'results', 'and M is not a handoff key');
+
+  const home = game({ search: '' });
+  home.tick(16);
+  home.key('m');
+  assert.equal(home.sounds.filter(sound => sound === 'setMuted').length, 1);
+  home.press('SND OFF');             // the sound double starts muted
+  assert.equal(home.sounds.filter(sound => sound === 'setMuted').length, 2);
+  assert.equal(home.k.state, 'attract', 'the sound button does not start a flight');
+});
+
+test('Escape leaves the results for a clean title, and the turn log does not call it a handoff', () => {
+  const g = game();
+  g.finishByIdle();
+  g.save('JET');
+  g.key('Escape');
+  assert.equal(g.k.state, 'results', 'the result lock covers Escape too');
+  g.tick(700);
+  g.key('Escape');
+  assert.equal(g.k.state, 'attract');
+  assert.equal(g.k.initials.trim(), '');
+  assert.equal(g.k.lastEntry, null);
+  assert.equal(g.k.climb, null);
+  assert.equal(g.messages.at(-1).off, true, 'the second screen is told the station is free');
+  assert.equal(g.scores.length, 1, 'the saved score stays on the board');
+  assert.deepEqual(g.turns.all().map(turn => [turn.out, turn.again]), [['saved', false]]);
+});
+
 test('a long frame stall releases an untouched booth turn without saving it', () => {
   const g = game();
   g.k.start();

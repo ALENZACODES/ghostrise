@@ -44,7 +44,7 @@ function board({ sky = 'ALPHA', staff = false, scores = [] } = {}) {
   Store.invalidate();
   Store._save(scores);
   let day = calendarDay(), listener = null, encoded = '', timer = 0;
-  const elements = new Map(), timers = new Map(), confirmations = [];
+  const elements = new Map(), timers = new Map(), confirmations = [], windowEvents = new Map();
   const get = id => {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
@@ -62,12 +62,13 @@ function board({ sky = 'ALPHA', staff = false, scores = [] } = {}) {
     navigator: {}, window: { isSecureContext: false }, URLSearchParams,
     setTimeout: fn => { timers.set(++timer, fn); return timer; },
     clearTimeout: id => timers.delete(id), setInterval: () => 0,
-    addEventListener() {},
+    addEventListener: (type, fn) => windowEvents.set(type, fn),
     confirm: message => { confirmations.push(message); return false; }
   };
   vm.runInNewContext(source + '\nglobalThis.boardTest = { render, onLive, models, resetDay, turnLog, reportText };', sandbox, { filename: 'js/board.js' });
   return {
     ...sandbox.boardTest, get, relay, confirmations, turns,
+    key: fields => windowEvents.get('keydown')(fields),
     message: msg => listener({ ns: Store.ns, ...msg }),
     link: () => new URL(encoded),
     setDay: value => { day = value; },
@@ -174,6 +175,23 @@ test('relay snapshots follow the displayed sky and the clear dialog states all-s
   await b.resetDay();
   assert.match(b.confirmations[0], /ALL skies and rules versions for today/);
   assert.equal(b.get('home').hidden, true);
+});
+
+test('Shift+R asks to clear the day on the staff screen only, never on the public board', () => {
+  const here = { sky: 'ALPHA', rules: RULESET };
+  const open = board({ scores: [entry('same01')] });
+  open.key({ key: 'R', shiftKey: true });
+  assert.equal(open.confirmations.length, 0, 'a keyboard left by the second screen cannot reach the reset');
+  assert.equal(Store.countDay(calendarDay(), here), 1);
+
+  const staff = board({ staff: true, scores: [entry('same01')] });
+  staff.key({ key: 'r', shiftKey: false });
+  staff.key({ key: 'R', shiftKey: false });
+  assert.equal(staff.confirmations.length, 0, 'R alone is not the shortcut');
+  staff.key({ key: 'R', shiftKey: true });
+  assert.equal(staff.confirmations.length, 1);
+  assert.match(staff.confirmations[0], /ALL skies and rules versions for today/);
+  assert.equal(Store.countDay(calendarDay(), here), 1, 'declining the question changes nothing');
 });
 
 test('the default sky and relay query roll over together', () => {
